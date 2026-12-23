@@ -1,0 +1,144 @@
+/**
+ * Host half of dsh-preset-studio.
+ *
+ * 中文：dsh-preset-studio 的宿主端。它读取 <DSH_HOME>/preset-studio/presets.json，
+ * 把其中保存的用户预注册进 Agent 预设注册表，并通过 owner 专用的 Connection Fetch
+ * 路由向 Web 设置页提供模板、技能清单和保存/删除操作。
+ */
+
+import { PresetStudio, PresetStudioError } from './studio.js'
+
+export const name = 'preset-studio'
+export const inject = ['agentPresets']
+
+const API_PREFIX = '/api/preset-studio'
+const MAX_BODY_BYTES = 4 * 1024 * 1024
+
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  })
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function errorStatus(error) {
+  if (error instanceof PresetStudioError) return error.status
+  if (typeof error === 'object' && error !== null && error.code === 'agent-preset/not-found') return 404
+  if (/Duplicate agent preset|already exists/u.test(errorMessage(error))) return 409
+  return 500
+}
+
+async function readJson(request) {
+  const header = request.headers.get('content-type') ?? ''
+  if (!header.toLowerCase().includes('application/json')) {
+    throw new PresetStudioError(415, '请求必须使用 application/json')
+  }
+  const text = await request.text()
+  if (Buffer.byteLength(text, 'utf8') > MAX_BODY_BYTES) {
+    throw new PresetStudioError(413, `请求体不能超过 ${MAX_BODY_BYTES / 1024 / 1024} MB`)
+  }
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new PresetStudioError(400, '请求体不是有效 JSON')
+  }
+}
+
+/**
+ * Build one JSON Fetch handler that keeps preset-studio errors as HTTP status.
+ * @param {() => Promise<unknown>} run Handler body.
+ * @param {any} logger Optional host logger for unexpected failures.
+ * @returns {(request: Request) => Promise<Response>} Fetch handler.
+ */
+function handle(run, logger) {
+  return async (request) => {
+    try {
+      const value = await run(request)
+      return json({ ok: true, ...value })
+    } catch (error) {
+      const status = errorStatus(error)
+      if (status === 500) logger?.error?.(error)
+      return json({ ok: false, error: errorMessage(error) }, status)
+    }
+  }
+}
+
+/**
+ * Mount the host plugin.
+ * @param {any} ctx Host Cordis context.
+ */
+export async function apply(ctx) {
+  const studio = new PresetStudio(ctx)
+  const logger = ctx.logger
+  ctx.effect(() => () => studio.dispose(), 'preset-studio: preset registrations')
+
+  ctx.inject(['connection'], (scope) => {
+    const routes = [
+      {
+        path: `${API_PREFIX}/state`,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: handle(async () => {
+          const state = await studio.state()
+          return state
+        }, logger),
+      },
+      {
+        path: `${API_PREFIX}/template`,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: handle(async (request) => {
+          const id = new URL(request.url).searchParams.get('id') ?? ''
+          return { template: await studio.template(id) }
+        }, logger),
+      },
+      {
+        path: `${API_PREFIX}/skills`,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: handle(async (request) => {
+          const id = new URL(request.url).searchParams.get('id') ?? ''
+          return { skills: await studio.skills(id) }
+        }, logger),
+      },
+      {
+        path: `${API_PREFIX}/save`,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: handle(async (request) => {
+          const body = await readJson(request)
+          if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+            throw new PresetStudioError(400, '请求体必须是对象')
+          }
+          const preset = await studio.addOrUpdate(body.preset, body.create === true)
+          return { preset }
+        }, logger),
+      },
+      {
+        path: `${API_PREFIX}/delete`,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: handle(async (request) => {
+          const body = await readJson(request)
+          if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+            throw new PresetStudioError(400, '请求体必须是对象')
+          }
+          await studio.delete(body.id)
+          return {}
+        }, logger),
+      },
+    ]
+    for (const route of routes) {
+      scope.effect(() => scope.connection.fetch.register(route), `preset-studio: ${route.path}`)
+    }
+  })
+
+  await studio.init()
+}

@@ -1,0 +1,191 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PresetStudio, PresetStudioError } from '../src/studio.js'
+
+const STANDARD = `- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    prefix: You are a coding agent.
+- id: tool-web
+  name: '@deepseek-ai/dsh-tool-web'
+- id: windows-only
+  name: '@deepseek-ai/dsh-tool-pwsh'
+  disabled: !!js process.platform === 'win32'
+- id: tool-skill
+  name: '@deepseek-ai/dsh-tool-skill'
+  config:
+    excludedSkills: [alpha]
+`
+
+async function fixture(t) {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-preset-studio-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const roster = new Map([
+    ['standard', { id: 'standard', name: 'Standard', description: 'built in', order: 1 }],
+  ])
+  const registered = []
+  const disposeCalls = []
+  let scopeDisposed = 0
+  const skills = {
+    async list(options) {
+      assert.equal(options.scope, 'scope:standard')
+      return [
+        { name: 'zeta', description: 'z', source: 'custom', provider: 'filesystem', invocation: { modelInvocable: true, userInvocable: true } },
+        { name: 'hidden', invocation: { modelInvocable: false, userInvocable: true } },
+        { name: 'alpha', description: 'a', source: 'user-dsh', provider: 'filesystem', invocation: { modelInvocable: true, userInvocable: true } },
+      ]
+    },
+  }
+  const ctx = {
+    logger: { warn() {}, error() {} },
+    get(name) {
+      if (name === 'profileContext') return { home }
+      if (name === 'skills') return skills
+      return undefined
+    },
+    agentPresets: {
+      defaultId: 'standard',
+      async list() {
+        return [...roster.values()].map(entry => ({
+          id: entry.id,
+          name: entry.name,
+          description: entry.description,
+          order: entry.order,
+        }))
+      },
+      async readDocument(id) {
+        if (id !== 'standard' && !roster.has(id)) {
+          const error = new Error(`Unknown agent preset: ${id}`)
+          error.code = 'agent-preset/not-found'
+          throw error
+        }
+        return { agentPreset: id, content: STANDARD, name: 'Standard', description: 'built in' }
+      },
+      async register(definition) {
+        if (roster.has(definition.id)) throw new Error(`Duplicate agent preset: ${definition.id}`)
+        roster.set(definition.id, definition)
+        registered.push(definition)
+        let disposed = false
+        const dispose = async () => {
+          if (disposed) return
+          disposed = true
+          disposeCalls.push(definition.id)
+          roster.delete(definition.id)
+        }
+        return dispose
+      },
+      async acquireScope(id) {
+        if (!roster.has(id)) {
+          const error = new Error(`Unknown agent preset: ${id}`)
+          error.code = 'agent-preset/not-found'
+          throw error
+        }
+        return {
+          key: `scope:${id}`,
+          async [Symbol.asyncDispose]() { scopeDisposed++ },
+        }
+      },
+    },
+  }
+  return {
+    home, ctx, roster, registered, disposeCalls,
+    get scopeDisposed() { return scopeDisposed },
+  }
+}
+
+function spec(id, extra = {}) {
+  return {
+    id,
+    name: 'My mode',
+    description: 'manual',
+    order: 100,
+    base: 'standard',
+    plugins: [
+      { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: 'hello' } },
+      { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web' },
+    ],
+    ...extra,
+  }
+}
+
+test('template and skill reads preserve expressions and scope filtering', async (t) => {
+  const f = await fixture(t)
+  const studio = new PresetStudio(f.ctx)
+  await studio.init()
+  const template = await studio.template('standard')
+  assert.equal(template.id, 'standard')
+  assert.equal(template.plugins[2].disabled.__jsExpr, "process.platform === 'win32'")
+  assert.deepEqual(await studio.skills('standard'), [
+    { name: 'alpha', description: 'a', source: 'user-dsh', provider: 'filesystem' },
+    { name: 'zeta', description: 'z', source: 'custom', provider: 'filesystem' },
+  ])
+  assert.equal(f.scopeDisposed, 1)
+  await assert.rejects(() => studio.template('missing'), error => error instanceof PresetStudioError && error.status === 404)
+})
+
+test('creates, persists, lists, edits, and deletes custom presets', async (t) => {
+  const f = await fixture(t)
+  const studio = new PresetStudio(f.ctx)
+  await studio.init()
+  await studio.addOrUpdate(spec('mine'), true)
+  assert.equal(f.registered.length, 1)
+  assert.equal(f.registered[0].id, 'mine')
+  assert.equal(f.registered[0].plugins[0].config.prefix, 'hello')
+  const file = await readFile(join(f.home, 'preset-studio', 'presets.json'), 'utf8')
+  assert.match(file, /"id": "mine"/)
+  let state = await studio.state()
+  assert.equal(state.presets.length, 1)
+  assert.equal(state.presets[0].id, 'mine')
+  assert.equal(state.roster.find(row => row.id === 'mine').name, 'My mode')
+  assert.equal(state.roster.find(row => row.id === 'standard').isDefault, true)
+
+  await studio.addOrUpdate(spec('mine', { name: 'Renamed', plugins: [{ id: 'tool-web', name: '@deepseek-ai/dsh-tool-web' }] }), false)
+  state = await studio.state()
+  assert.equal(state.presets[0].name, 'Renamed')
+  assert.equal(state.presets[0].plugins.length, 1)
+  assert.equal(f.disposeCalls.length, 1)
+
+  await studio.delete('mine')
+  state = await studio.state()
+  assert.equal(state.presets.length, 0)
+  assert.equal(state.roster.some(row => row.id === 'mine'), false)
+  await assert.rejects(() => studio.delete('mine'), error => error.status === 404)
+})
+
+test('rejects duplicate ids, built-in collisions, and deleting the default', async (t) => {
+  const f = await fixture(t)
+  const studio = new PresetStudio(f.ctx)
+  await studio.init()
+  await studio.addOrUpdate(spec('mine'), true)
+  await assert.rejects(() => studio.addOrUpdate(spec('mine'), true), error => error.status === 409)
+  await assert.rejects(() => studio.addOrUpdate(spec('standard'), true), error => error.status === 409)
+  f.ctx.agentPresets.defaultId = 'mine'
+  await assert.rejects(() => studio.delete('mine'), error => error.status === 409)
+  f.ctx.agentPresets.defaultId = 'standard'
+  await studio.delete('mine')
+})
+
+test('blocks writes when the store has invalid entries', async (t) => {
+  const f = await fixture(t)
+  const dir = join(f.home, 'preset-studio')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'presets.json'), JSON.stringify({ presets: [{ id: 'BAD', name: 'x', plugins: [] }] }), 'utf8')
+  const studio = new PresetStudio(f.ctx)
+  await studio.init()
+  const state = await studio.state()
+  assert.equal(state.fileErrors.length, 1)
+  await assert.rejects(() => studio.addOrUpdate(spec('mine'), true), error => error.status === 409)
+})
+
+test('dispose removes every registered preset once', async (t) => {
+  const f = await fixture(t)
+  const studio = new PresetStudio(f.ctx)
+  await studio.init()
+  await studio.addOrUpdate(spec('mine'), true)
+  await studio.dispose()
+  assert.deepEqual(f.disposeCalls, ['mine'])
+  assert.equal(f.roster.has('mine'), false)
+})
