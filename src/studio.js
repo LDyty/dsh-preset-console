@@ -14,10 +14,18 @@ import { dirname, join } from 'node:path'
 import {
   parseEntryListYaml, stableStringify, validateSpec,
 } from './spec.js'
+import { buildCatalog, countCatalog } from './catalog.js'
+import { fullRowFromCatalog, isRecord } from './rows.js'
 
 const STORE_VERSION = 1
 const MAX_FILE_BYTES = 8 * 1024 * 1024
 const MAX_PRESETS = 200
+const FULL_TEMPLATE_ID = '__full__'
+const FULL_TEMPLATE_SKIP = new Set([
+  'tool-registry-native|@deepseek-ai/dsh-tool-registry-native',
+  'tool-registry-ptc|@deepseek-ai/dsh-tool-registry-ptc',
+  'persistent-shell|cordis:group',
+])
 
 /** Error whose status the HTTP layer can preserve. */
 export class PresetStudioError extends Error {
@@ -34,6 +42,15 @@ export class PresetStudioError extends Error {
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error)
+}
+
+function enableLiteralDefaults(row) {
+  if (!isRecord(row)) return
+  if (row.group === true) {
+    if (Array.isArray(row.config)) for (const child of row.config) enableLiteralDefaults(child)
+    return
+  }
+  if (row.disabled === true) delete row.disabled
 }
 
 function notFound(error, id) {
@@ -232,6 +249,7 @@ export class PresetStudio {
     await this.queue
     const presetId = typeof id === 'string' ? id.trim() : ''
     if (presetId.length === 0) throw new PresetStudioError(400, '缺少模板 ID')
+    if (presetId === FULL_TEMPLATE_ID) return this.buildFullTemplate()
     let document
     try {
       document = await this.ctx.agentPresets.readDocument(presetId)
@@ -252,6 +270,154 @@ export class PresetStudio {
     }
   }
 
+  async buildFullTemplate() {
+    const roster = await this.readRoster()
+    const documents = []
+    await Promise.all(roster.map(async row => {
+      try {
+        const document = await this.ctx.agentPresets.readDocument(row.id)
+        documents.push({ id: row.id, plugins: parseEntryListYaml(document.content) })
+      } catch {
+        // A broken preset cannot contribute rows; the start presets remain available.
+      }
+    }))
+    const catalog = buildCatalog(documents)
+    const contextDecay = this.ctx.get('modelMessageDecoration') !== undefined
+    const skipped = new Set(FULL_TEMPLATE_SKIP)
+    if (contextDecay) skipped.add('compaction|cordis:group')
+    const plugins = catalog.tree
+      .filter(node => !skipped.has(node.key))
+      .map(node => {
+        const row = fullRowFromCatalog(node)
+        enableLiteralDefaults(row)
+        return row
+      })
+    return {
+      id: FULL_TEMPLATE_ID,
+      name: '全量基础',
+      description: contextDecay
+        ? '全量基础：合并当前所有预设的兼容工具与插件（含标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等）；不包含互斥的原生/PTC 工具根和持久终端变体。检测到 dsh-context-decay，官方自动压缩组不加入，保持 context-decay 为唯一自动压缩者。宿主 link 插件与 compress 等由宿主层始终生效。'
+        : '全量基础：合并当前所有预设的兼容工具与插件（含标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等）；不包含互斥的原生/PTC 工具根和持久终端变体。宿主 link 插件与 compress 等由宿主层始终生效。',
+      plugins,
+    }
+  }
+
+  async inventory() {
+    await this.init()
+    await this.queue
+    const roster = await this.readRoster()
+    const documents = []
+    const catalogErrors = []
+    await Promise.all(roster.map(async row => {
+      try {
+        const document = await this.ctx.agentPresets.readDocument(row.id)
+        documents.push({ id: row.id, plugins: parseEntryListYaml(document.content) })
+      } catch (error) {
+        catalogErrors.push(`${row.id}: ${messageOf(error)}`)
+      }
+    }))
+    const catalog = buildCatalog(documents)
+    const counts = countCatalog(catalog.tree)
+
+    const tools = this.ctx.get('tools')
+    let hostTools = []
+    let runtimeTools = []
+    let hostToolsError = null
+    if (tools === undefined) {
+      hostToolsError = 'tools 服务不存在'
+    } else {
+      try {
+        const definitions = tools.getAll()
+        const seen = new Set()
+        hostTools = definitions
+          .filter(tool => {
+            if (seen.has(tool.name)) return false
+            seen.add(tool.name)
+            return true
+          })
+          .map(tool => ({
+            name: tool.name,
+            description: typeof tool.description === 'string' ? tool.description : '',
+          }))
+          .sort((left, right) => left.name.localeCompare(right.name))
+      } catch (error) {
+        hostToolsError = messageOf(error)
+      }
+      // CUA registers cua_run_code per Agent after creation, so the unscoped
+      // host registry cannot list it. Presence of the CUA preference service
+      // distinguishes a loaded provider from an absent one.
+      if (this.ctx.get('cuaInputPreference') !== undefined) {
+        runtimeTools = [
+          {
+            name: 'cua_run_code',
+            description: '由 computer-use 在 Agent 创建时按会话注册的运行时工具。',
+            source: '@deepseek-ai/dsh-cua',
+          },
+        ]
+      }
+    }
+
+    const profile = this.ctx.get('profileContext')
+    let profilePlugins = []
+    let profilePluginsError = null
+    if (profile === undefined || typeof profile.dir !== 'string') {
+      profilePluginsError = 'profileContext 不可用'
+    } else {
+      try {
+        const manifest = JSON.parse(await readFile(join(profile.dir, 'package.json'), 'utf8'))
+        const dependencies = typeof manifest?.dependencies === 'object' && manifest.dependencies !== null
+          ? manifest.dependencies
+          : {}
+        profilePlugins = Object.entries(dependencies)
+          .filter(([name, spec]) => typeof name === 'string' && typeof spec === 'string')
+          .map(([name, spec]) => ({
+            name,
+            spec,
+            linked: spec.startsWith('link:'),
+          }))
+          .sort((left, right) => left.name.localeCompare(right.name))
+      } catch (error) {
+        profilePluginsError = messageOf(error)
+      }
+    }
+
+    const systemPrompt = this.ctx.get('systemPrompt')
+    let hostPrompt = []
+    let hostPromptError = null
+    if (systemPrompt === undefined) {
+      hostPromptError = 'systemPrompt 服务不存在'
+    } else {
+      try {
+        const assembly = await systemPrompt.assemble({})
+        hostPrompt = assembly.sections
+          .filter(section => typeof section.name === 'string')
+          .map(section => ({
+            name: section.name,
+            order: section.order,
+            text: typeof section.text === 'string' ? section.text.slice(0, 20000) : '',
+            truncated: typeof section.text === 'string' && section.text.length > 20000,
+          }))
+          .sort((left, right) => left.order - right.order || left.name.localeCompare(right.name))
+      } catch (error) {
+        hostPromptError = messageOf(error)
+      }
+    }
+
+    return {
+      catalog: {
+        tree: catalog.tree,
+        warnings: [...catalog.warnings, ...catalogErrors],
+        counts,
+      },
+      hostTools: { items: hostTools, error: hostToolsError },
+      runtimeTools,
+      profilePlugins: { items: profilePlugins, error: profilePluginsError },
+      hostPrompt: { sections: hostPrompt, error: hostPromptError },
+      platform: process.platform,
+      hasProfileContext: this.ctx.get('profileContext') !== undefined,
+    }
+  }
+
   async skills(id) {
     await this.init()
     await this.queue
@@ -261,7 +427,7 @@ export class PresetStudio {
     if (skills === undefined) return []
     let lease
     try {
-      lease = await this.ctx.agentPresets.acquireScope(presetId)
+      lease = await this.ctx.agentPresets.acquireScope(presetId === FULL_TEMPLATE_ID ? 'standard' : presetId)
     } catch (error) {
       throw notFound(error, presetId)
     }

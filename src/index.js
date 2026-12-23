@@ -109,6 +109,14 @@ export async function apply(ctx) {
         }, logger),
       },
       {
+        path: `${API_PREFIX}/inventory`,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: handle(async () => ({
+          inventory: await studio.inventory(),
+        }), logger),
+      },
+      {
         path: `${API_PREFIX}/save`,
         methods: ['POST'],
         requestBody: 'buffered',

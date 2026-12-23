@@ -39,11 +39,31 @@ async function fixture(t) {
       ]
     },
   }
+  const hostTools = {
+    getAll() {
+      return [
+        { name: 'compress', description: 'Compress history' },
+        { name: 'claim_files', description: 'Claim files' },
+      ]
+    },
+  }
+  const systemPrompt = {
+    async assemble() {
+      return {
+        sections: [
+          { name: 'harness:identity', order: -1000, text: 'You are an AI agent powered by DeepSeek Harness.' },
+          { name: 'context-decay:guidance', order: 450, text: 'Use compress.' },
+        ],
+      }
+    },
+  }
   const ctx = {
     logger: { warn() {}, error() {} },
     get(name) {
       if (name === 'profileContext') return { home }
       if (name === 'skills') return skills
+      if (name === 'tools') return hostTools
+      if (name === 'systemPrompt') return systemPrompt
       return undefined
     },
     agentPresets: {
@@ -124,6 +144,27 @@ test('template and skill reads preserve expressions and scope filtering', async 
   ])
   assert.equal(f.scopeDisposed, 1)
   await assert.rejects(() => studio.template('missing'), error => error instanceof PresetStudioError && error.status === 404)
+})
+
+test('the virtual full template composes the union and resolves its skills through standard', async (t) => {
+  const f = await fixture(t)
+  const studio = new PresetStudio(f.ctx)
+  const template = await studio.template('__full__')
+  assert.equal(template.id, '__full__')
+  assert.equal(template.name, '全量基础')
+  assert.ok(template.plugins.some(row => row.id === 'tool-web'))
+  assert.ok(template.plugins.some(row => row.id === 'persona'))
+  assert.ok((await studio.skills('__full__')).some(skill => skill.name === 'zeta'))
+})
+
+test('inventory exposes catalog rows, host tools, and host prompt sections', async (t) => {
+  const f = await fixture(t)
+  const studio = new PresetStudio(f.ctx)
+  const inventory = await studio.inventory()
+  assert.equal(inventory.catalog.counts.leaves > 0, true)
+  assert.deepEqual(inventory.hostTools.items.map(tool => tool.name), ['claim_files', 'compress'])
+  assert.equal(inventory.hostPrompt.sections[0].name, 'harness:identity')
+  assert.match(inventory.hostPrompt.sections[0].text, /DeepSeek Harness/)
 })
 
 test('creates, persists, lists, edits, and deletes custom presets', async (t) => {

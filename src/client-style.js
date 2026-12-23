@@ -186,6 +186,56 @@ export const STYLE = `
 .ps-skill-desc { margin: 0; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .ps-skill-meta { font-size: 10px; line-height: 15px; color: var(--dsw-alias-label-tertiary); }
 .ps-skill-empty { padding: 10px; }
+.ps-subhead { margin: 0; font-size: 12px; font-weight: 600; line-height: 19px; color: var(--dsw-alias-label-secondary); }
+.ps-catalog-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-tertiary); }
+.ps-catalog-group { display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
+.ps-catalog-group + .ps-catalog-group { margin-top: 4px; border-top: 0.5px solid var(--dsw-alias-border-l2); padding-top: 8px; }
+.ps-catalog-group-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 4px 5px; }
+.ps-catalog-group-title { font-size: 13px; font-weight: 500; line-height: 20px; color: var(--dsw-alias-label-primary); }
+.ps-catalog-leaf { display: flex; flex-direction: column; }
+.ps-catalog-leaf .ps-details { margin-left: 22px; }
+.ps-extra-leaves { display: flex; flex-direction: column; gap: 6px; }
+.ps-host-section { display: flex; flex-direction: column; gap: 8px; }
+.ps-host-list, .ps-host-tools {
+  display: flex; flex-direction: column;
+  border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.ps-host-row, .ps-host-tool-row { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; }
+.ps-host-row + .ps-host-row, .ps-host-tool-row + .ps-host-tool-row { border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.ps-host-row .ps-checkbox, .ps-host-tool-row .ps-checkbox { margin-top: 3px; flex: 0 0 auto; }
+.ps-host-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ps-host-name { font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.ps-host-meta {
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10.5px; line-height: 16px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere;
+}
+.ps-host-desc { font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.ps-identity {
+  display: flex; flex-direction: column; gap: 4px; padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.ps-identity-label { font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-tertiary); }
+.ps-identity-text {
+  display: block; padding: 7px 9px; border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.ps-host-prompt-details { margin-top: 2px; }
+.ps-host-prompt-details summary { cursor: pointer; font-size: 12px; line-height: 19px; color: var(--dsw-alias-label-secondary); }
+.ps-host-prompt-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.ps-host-prompt-section { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.ps-host-prompt-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); }
+.ps-host-prompt-name code { font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--dsw-alias-label-tertiary); }
+.ps-host-prompt-text {
+  margin: 0; padding: 8px 10px; max-height: 180px; overflow: auto;
+  border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .ps-skill-add { display: flex; align-items: center; gap: 6px; }
 .ps-skill-add .ps-input { flex: 1; min-width: 120px; }
 

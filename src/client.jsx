@@ -7,8 +7,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { STYLE } from './client-style.js'
+import {
+  cloneValue, disableLeaf, enableCatalogLeaf, enableLeaf, evaluateCondition, findRowEntry, isJsExpr, isRecord, normalizeGroups, rowKey, walkRows,
+} from './rows.js'
 
 const API_ROOT = 'api/preset-studio'
+const FULL_TEMPLATE_ID = '__full__'
+const FULL_TEMPLATE_DESCRIPTION = '合并当前所有预设的兼容工具与插件（标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等）；不包含互斥的原生/PTC 工具根和持久终端变体。若检测到 dsh-context-decay，官方自动压缩组不加入。宿主 link 插件与 compress 等始终生效。'
+const FULL_TEMPLATE_OPTION = {
+  id: FULL_TEMPLATE_ID,
+  name: '全量基础',
+  description: FULL_TEMPLATE_DESCRIPTION,
+}
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const SKILL_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const BUILT_IN_NAMES = {
@@ -59,6 +69,16 @@ const ROW_LABELS = {
   'tool-document': '文档工具（Office）',
   'tool-plugin-manager': '插件管理工具',
   'tool-plugin-market': '插件市场工具',
+  'tool-registry-native': '工具根 · 原生（allow 白名单）',
+  'tool-registry-ptc': '工具根 · PTC 程序模式（run_code）',
+  'latest-reminder': '最新消息时间提醒',
+  'optional-working-directory-context': '工作目录上下文（可选）',
+  'persistent-shell': '持久终端（替代实现）',
+  pty: 'PTY 终端会话',
+  'terminal-bash': '终端会话 · Bash',
+  'terminal-pwsh': '终端会话 · PowerShell',
+  'persistent-bash': '持久终端工具 · Bash',
+  'persistent-pwsh': '持久终端工具 · PowerShell',
 }
 const MODULE_LABELS = {
   '@deepseek-ai/dsh-persona': '系统提示词（persona 前缀）',
@@ -90,6 +110,14 @@ const MODULE_LABELS = {
   '@deepseek-ai/dsh-tool-document': '文档工具（Office）',
   '@deepseek-ai/dsh-plugin-manager/tools': '插件管理工具',
   '@deepseek-ai/dsh-plugin-market/tools': '插件市场工具',
+  '@deepseek-ai/dsh-tool-registry-native': '工具根 · 原生（allow 白名单）',
+  '@deepseek-ai/dsh-tool-registry-ptc': '工具根 · PTC 程序模式（run_code）',
+  '@deepseek-ai/dsh-latest-reminder': '最新消息时间提醒',
+  '@deepseek-ai/dsh-working-directory-context': '工作目录上下文（可选）',
+  '@deepseek-ai/dsh-terminal': 'PTY 终端会话',
+  '@deepseek-ai/dsh-terminal-bash': '终端会话',
+  '@deepseek-ai/dsh-tool-bash-persistent': '持久终端工具 · Bash',
+  '@deepseek-ai/dsh-tool-pwsh-persistent': '持久终端工具 · PowerShell',
 }
 const SKILL_SOURCE_LABELS = {
   'project-dsh': '项目 .dsh',
@@ -101,11 +129,89 @@ const SKILL_SOURCE_LABELS = {
   runtime: '运行时',
   manual: '手动',
 }
+const PRESET_SOURCE_LABELS = {
+  standard: '标准',
+  ptc: 'PTC',
+  cordis: '创造',
+  chat: '对话',
+  minimal: '最小',
+}
+const HOST_TOOL_LABELS = {
+  board_clear: '清理公共黑板',
+  board_list: '读取公共黑板',
+  board_post: '发布公共黑板',
+  claim_files: '认领文件',
+  claim_status: '查看认领状态',
+  compress: '上下文压缩（compress）',
+  pending_apply: '应用待合并修改',
+  pending_drop: '丢弃待合并修改',
+  pending_show: '查看待合并修改',
+  pending_write: '写入待合并修改',
+  release_files: '释放文件认领',
+  session_call: '调用其他会话',
+  session_query: '查询活跃会话',
+  team_task_create: '创建团队任务',
+  team_task_get: '读取团队任务',
+  team_task_list: '列出团队任务',
+  team_task_update: '更新团队任务',
+  who_claims: '查询路径认领',
+  cua_run_code: 'CUA 运行时（cua_run_code）',
+}
+const HOST_TOOL_SOURCES = {
+  compress: 'dsh-context-decay',
+  claim_files: 'dsh-file-claim',
+  claim_status: 'dsh-file-claim',
+  pending_apply: 'dsh-file-claim',
+  pending_drop: 'dsh-file-claim',
+  pending_show: 'dsh-file-claim',
+  pending_write: 'dsh-file-claim',
+  release_files: 'dsh-file-claim',
+  who_claims: 'dsh-file-claim',
+  board_clear: 'dsh-call-session',
+  board_list: 'dsh-call-session',
+  board_post: 'dsh-call-session',
+  session_call: 'dsh-call-session',
+  session_query: 'dsh-call-session',
+  team_task_create: '内置 · agent-team',
+  team_task_get: '内置 · agent-team',
+  team_task_list: '内置 · agent-team',
+  team_task_update: '内置 · agent-team',
+  cua_run_code: '宿主 · computer-use',
+}
+const PROFILE_PLUGIN_LABELS = {
+  'dsh-call-session': '会话调用与公共黑板',
+  'dsh-context': '历史上下文面板',
+  'dsh-context-decay': '上下文自觉压缩',
+  'dsh-file-claim': '文件认领',
+  'dsh-persona-switcher': '人设切换',
+  'dsh-preset-studio': '手动预设工作室',
+  'dsh-save-money': '省钱插件',
+}
+const PROMPT_SOURCE_LABELS = {
+  'harness:identity': '固定身份句 · DSH 核心 system-prompt',
+  'deployment:persona-prefix': '宿主默认 persona 前缀',
+  'dsh-file-claim-protocol': 'dsh-file-claim',
+  'context-decay:guidance': 'dsh-context-decay',
+  'persona-switcher:catalogue': 'dsh-persona-switcher',
+  'ui:deliverable-file-references': 'Web UI · 交付文件引用',
+  'harness:source': 'DSH 源码位置',
+  'app:web-surface': 'Web UI 说明',
+}
+
+const STANDARD_SHELL_KEYS = [
+  'tool-bash|@deepseek-ai/dsh-tool-bash',
+  'tool-pwsh|@deepseek-ai/dsh-tool-pwsh',
+]
+const PERSISTENT_SHELL_KEYS = [
+  'persistent-bash|@deepseek-ai/dsh-tool-bash-persistent',
+  'persistent-pwsh|@deepseek-ai/dsh-tool-pwsh-persistent',
+]
+const TOOL_ROOT_KEYS = [
+  'tool-registry-native|@deepseek-ai/dsh-tool-registry-native',
+  'tool-registry-ptc|@deepseek-ai/dsh-tool-registry-ptc',
+]
 
 const messageOf = error => error instanceof Error ? error.message : String(error)
-const cloneValue = value => typeof structuredClone === 'function' ? structuredClone(value) : JSON.parse(JSON.stringify(value))
-const isRecord = value => typeof value === 'object' && value !== null && !Array.isArray(value)
-const isJsExpr = value => isRecord(value) && typeof value.__jsExpr === 'string'
 
 async function api(path, options = {}) {
   const init = { method: options.method ?? 'GET', headers: {} }
@@ -131,21 +237,15 @@ function presetName(row) {
   return row.name || BUILT_IN_NAMES[row.id] || row.id
 }
 
+function templateBaseLabel(base) {
+  return base === FULL_TEMPLATE_ID ? '全量基础' : base
+}
+
 function rowLabel(row) {
   if (typeof row.id === 'string' && ROW_LABELS[row.id] !== undefined) return ROW_LABELS[row.id]
   if (MODULE_LABELS[row.name] !== undefined) return MODULE_LABELS[row.name]
   if (typeof row.id === 'string' && row.id.length > 0) return row.id
   return row.name
-}
-
-function walkRows(rows, visit, path = []) {
-  if (!Array.isArray(rows)) return
-  for (const [index, row] of rows.entries()) {
-    if (!isRecord(row)) continue
-    const rowPath = [...path, index]
-    visit(row, rowPath)
-    if (row.group === true) walkRows(row.config, visit, rowPath)
-  }
 }
 
 function findRows(rows, predicate) {
@@ -197,22 +297,6 @@ function setExcludedSkills(rows, names) {
   }
 }
 
-function evaluateCondition(value, env) {
-  if (value === undefined) return { known: true, disabled: false }
-  if (typeof value === 'boolean') return { known: true, disabled: value }
-  if (!isJsExpr(value)) return { known: false, condition: String(value) }
-  const text = value.__jsExpr.trim()
-  const platformEqual = /^process\.platform\s*===\s*(['"])([^'"]+)\1$/.exec(text)
-  if (platformEqual !== null) return { known: true, disabled: env.platform === platformEqual[2] }
-  const platformNotEqual = /^process\.platform\s*!==\s*(['"])([^'"]+)\1$/.exec(text)
-  if (platformNotEqual !== null) return { known: true, disabled: env.platform !== platformNotEqual[2] }
-  const noProfile = /^!\s*ctx\.get\(\s*(['"])profileContext\1\s*\)$/.exec(text)
-  if (noProfile !== null) return { known: true, disabled: !env.hasProfileContext }
-  const hasProfile = /^ctx\.get\(\s*(['"])profileContext\1\s*\)$/.exec(text)
-  if (hasProfile !== null) return { known: true, disabled: env.hasProfileContext }
-  return { known: false, condition: text }
-}
-
 function validatePlugins(rows) {
   if (!Array.isArray(rows)) throw new Error('预设组合必须是数组')
   for (const [index, row] of rows.entries()) {
@@ -258,28 +342,76 @@ function uniquePresetId(state) {
   return `my-preset-${Date.now()}`
 }
 
-function updateRowDisabled(rows, path, disabled) {
-  const next = cloneValue(rows)
-  let current = next
-  for (const [index, part] of path.entries()) {
-    const row = current?.[part]
-    if (!isRecord(row)) return rows
-    if (index === path.length - 1) {
-      row.disabled = disabled
-      return next
-    }
-    current = row.config
-  }
-  return rows
-}
-
 function Banner({ tone, children }) {
   return <p className={`ps-banner ps-banner-${tone}`} role={tone === 'error' ? 'alert' : undefined}>{children}</p>
 }
 
-function Checkbox({ checked, disabled, onChange, label }) {
+function catalogLeafIndex(tree) {
+  const index = new Map()
+  const visit = (nodes, ancestors) => {
+    for (const node of nodes ?? []) {
+      if (!isRecord(node)) continue
+      if (node.group === true) {
+        visit(node.children, [...ancestors, node])
+      } else {
+        index.set(node.key, { node, ancestors })
+      }
+    }
+  }
+  visit(tree, [])
+  return index
+}
+
+function collectCurrentLeaves(rows) {
+  const leaves = []
+  walkRows(rows, (row, path) => {
+    if (row.group !== true) leaves.push({ key: rowKey(row), row, path })
+  })
+  return leaves
+}
+
+function disableKeys(rows, keys) {
+  let next = rows
+  for (const key of keys) next = disableLeaf(next, key)
+  return next
+}
+
+function applyCatalogToggle(rows, node, ancestors, checked) {
+  if (!checked) return { plugins: disableLeaf(rows, node.key), note: null }
+  const notes = []
+  if (ancestors.some(ancestor => findRowEntry(rows, ancestor.key) === undefined)) {
+    notes.push('所在分组原先不存在，已连同组内其他成员一起加入；不需要的子项可以再取消。')
+  }
+  let next = enableCatalogLeaf(rows, node, ancestors)
+  if (PERSISTENT_SHELL_KEYS.includes(node.key)) {
+    next = disableKeys(next, STANDARD_SHELL_KEYS)
+    notes.push('已停用标准 bash/pwsh：持久终端与标准终端注册同名工具，不能同时启用。')
+  } else if (STANDARD_SHELL_KEYS.includes(node.key)) {
+    next = disableKeys(next, PERSISTENT_SHELL_KEYS)
+    notes.push('已停用持久终端工具 bash/pwsh：它们与标准终端工具重名。')
+  } else if (node.key === TOOL_ROOT_KEYS[0]) {
+    next = disableLeaf(next, TOOL_ROOT_KEYS[1])
+    notes.push('已停用 PTC 工具根。原生工具根的 allow 名单会限制可见工具，启用前请查看它的配置。')
+  } else if (node.key === TOOL_ROOT_KEYS[1]) {
+    next = disableLeaf(next, TOOL_ROOT_KEYS[0])
+    notes.push('已停用原生工具根。PTC 根会把模型工具入口改为 run_code，直接工具仍保留在组合中。')
+  }
+  return { plugins: next, note: notes.length === 0 ? null : notes.join('；') }
+}
+
+function sourceBadge(source) {
+  if (typeof source !== 'string' || source === 'standard') return null
+  const label = PRESET_SOURCE_LABELS[source]
+  return label === undefined ? null : <span className="ps-badge">来自{label}</span>
+}
+
+function LeafCheckbox({ checked, indeterminate, disabled, label, onChange }) {
+  const assignRef = useCallback(element => {
+    if (element !== null) element.indeterminate = indeterminate
+  }, [indeterminate])
   return (
     <input
+      ref={assignRef}
       className="ps-checkbox"
       type="checkbox"
       checked={checked}
@@ -290,57 +422,126 @@ function Checkbox({ checked, disabled, onChange, label }) {
   )
 }
 
-function ToolTree({ rows, path = [], blockedByParent = false, env, onToggle }) {
-  if (!Array.isArray(rows)) return null
-  return rows.map((row, index) => {
-    if (!isRecord(row)) return null
-    const rowPath = [...path, index]
-    const own = evaluateCondition(row.disabled, env)
-    const group = row.group === true
-    const blocked = blockedByParent || (own.known && own.disabled)
-    return (
-      <div key={`${rowPath.join('.')}:${row.id ?? row.name}`}>
-        <div className={`ps-tree-row${blocked ? ' ps-tree-row-blocked' : ''}`}>
-          {own.known
-            ? (
-              <Checkbox
-                checked={!blocked}
-                disabled={blockedByParent}
-                onChange={event => { onToggle(rowPath, !event.target.checked) }}
-                label={`${blocked ? '启用' : '停用'} ${rowLabel(row)}`}
-              />
-            )
-            : null}
-          <div className="ps-tree-text">
-            <div className="ps-tree-title">
-              <span className="ps-tree-label">{rowLabel(row)}</span>
-              {group ? <span className="ps-badge">组</span> : null}
-              {own.known ? null : <span className="ps-badge ps-badge-warn" title={own.condition}>条件启用</span>}
-              {blockedByParent ? <span className="ps-badge">上级已关闭</span> : null}
-            </div>
-            <div className="ps-tree-meta">
-              <code>{row.name}</code>{typeof row.id === 'string' && row.id.length > 0 ? ` · ${row.id}` : ''}
-            </div>
+function CatalogLeaf({ node, ancestors, current, env, onToggle, saving }) {
+  const present = current !== undefined
+  const state = present ? evaluateCondition(current.row.disabled, env) : { known: true, disabled: false }
+  const conditional = present && !state.known
+  const checked = present && state.known && !state.disabled
+  const label = rowLabel(node.row)
+  const row = present ? current.row : node.row
+  return (
+    <div className="ps-catalog-leaf">
+      <div className="ps-tree-row">
+        <LeafCheckbox
+          checked={checked}
+          indeterminate={conditional}
+          disabled={saving}
+          label={`${checked ? '停用' : '启用'} ${label}`}
+          onChange={event => { onToggle(node, ancestors, event.target.checked) }}
+        />
+        <div className="ps-tree-text">
+          <div className="ps-tree-title">
+            <span className="ps-tree-label">{label}</span>
+            {!present ? <span className="ps-badge">未添加</span> : null}
+            {present && state.known && state.disabled ? <span className="ps-badge">已停用</span> : null}
+            {conditional ? <span className="ps-badge ps-badge-warn" title={state.condition}>条件启用</span> : null}
+            {typeof node.row.name === 'string' && node.row.name.includes('tool-registry-')
+              ? <span className="ps-badge ps-badge-warn">工具根</span>
+              : null}
+            {sourceBadge(node.source)}
+          </div>
+          <div className="ps-tree-meta">
+            <code>{node.row.name}</code>{typeof node.row.id === 'string' && node.row.id.length > 0 ? ` · ${node.row.id}` : ''}
           </div>
         </div>
-        {!group && row.config !== undefined
-          ? (
-            <details className="ps-details">
-              <summary>查看配置</summary>
-              <pre>{JSON.stringify(row.config, null, 2)}</pre>
-            </details>
-          )
-          : null}
-        {group && Array.isArray(row.config)
-          ? (
-            <div className="ps-tree-children">
-              <ToolTree rows={row.config} path={rowPath} blockedByParent={blocked} env={env} onToggle={onToggle} />
-            </div>
-          )
-          : null}
       </div>
+      {row.config !== undefined
+        ? (
+          <details className="ps-details">
+            <summary>查看配置</summary>
+            <pre>{JSON.stringify(row.config, null, 2)}</pre>
+          </details>
+        )
+        : null}
+    </div>
+  )
+}
+
+function CatalogTree({ nodes, ancestors = [], current, env, onToggle, saving }) {
+  if (!Array.isArray(nodes)) return null
+  return nodes.map(node => {
+    if (!isRecord(node)) return null
+    if (node.group === true) {
+      return (
+        <div key={node.key} className="ps-catalog-group">
+          <div className="ps-catalog-group-head">
+            <span className="ps-catalog-group-title">{rowLabel(node.row)}</span>
+            <span className="ps-badge">组</span>
+            {sourceBadge(node.source)}
+          </div>
+          <div className="ps-tree-children">
+            <CatalogTree
+              nodes={node.children}
+              ancestors={[...ancestors, node]}
+              current={current}
+              env={env}
+              onToggle={onToggle}
+              saving={saving}
+            />
+          </div>
+        </div>
+      )
+    }
+    return (
+      <CatalogLeaf
+        key={node.key}
+        node={node}
+        ancestors={ancestors}
+        current={current.get(node.key)}
+        env={env}
+        onToggle={onToggle}
+        saving={saving}
+      />
     )
   })
+}
+
+function ExtraLeaf({ leaf, env, onToggle, saving }) {
+  const state = evaluateCondition(leaf.row.disabled, env)
+  const conditional = !state.known
+  const checked = state.known && !state.disabled
+  const label = rowLabel(leaf.row)
+  return (
+    <div className="ps-catalog-leaf">
+      <div className="ps-tree-row">
+        <LeafCheckbox
+          checked={checked}
+          indeterminate={conditional}
+          disabled={saving}
+          label={`${checked ? '停用' : '启用'} ${label}`}
+          onChange={event => { onToggle(leaf, event.target.checked) }}
+        />
+        <div className="ps-tree-text">
+          <div className="ps-tree-title">
+            <span className="ps-tree-label">{label}</span>
+            <span className="ps-badge">当前预设独有</span>
+            {conditional ? <span className="ps-badge ps-badge-warn" title={state.condition}>条件启用</span> : null}
+          </div>
+          <div className="ps-tree-meta">
+            <code>{leaf.row.name}</code>{typeof leaf.row.id === 'string' && leaf.row.id.length > 0 ? ` · ${leaf.row.id}` : ''}
+          </div>
+        </div>
+      </div>
+      {leaf.row.config !== undefined
+        ? (
+          <details className="ps-details">
+            <summary>查看配置</summary>
+            <pre>{JSON.stringify(leaf.row.config, null, 2)}</pre>
+          </details>
+        )
+        : null}
+    </div>
+  )
 }
 
 /** Settings section for manually composing agent presets. */
@@ -365,6 +566,12 @@ function PresetStudioSection() {
   const [skillsSource, setSkillsSource] = useState({ primary: '', fallback: '' })
   const [skillFilter, setSkillFilter] = useState('')
   const [manualSkill, setManualSkill] = useState('')
+  const [inventory, setInventory] = useState(null)
+  const [inventoryLoading, setInventoryLoading] = useState(false)
+  const [inventoryError, setInventoryError] = useState(null)
+  const [toolNote, setToolNote] = useState(null)
+  const inventoryRef = useRef(null)
+  const inventoryInFlight = useRef(false)
   const skillsSeq = useRef(0)
 
   const refreshState = useCallback(async () => {
@@ -387,6 +594,24 @@ function PresetStudioSection() {
   }, [refreshState])
 
   useEffect(() => { void load() }, [load])
+
+  const loadInventory = useCallback(async (force = false) => {
+    if (inventoryInFlight.current) return
+    if (!force && inventoryRef.current !== null) return
+    inventoryInFlight.current = true
+    setInventoryLoading(true)
+    setInventoryError(null)
+    try {
+      const payload = await api('inventory')
+      inventoryRef.current = payload.inventory
+      setInventory(payload.inventory)
+    } catch (caught) {
+      setInventoryError(messageOf(caught))
+    } finally {
+      inventoryInFlight.current = false
+      setInventoryLoading(false)
+    }
+  }, [])
 
   const refreshSkills = useCallback(async (primary, fallback = '') => {
     const ticket = ++skillsSeq.current
@@ -421,6 +646,7 @@ function PresetStudioSection() {
 
   const roster = state?.roster ?? []
   const templates = useMemo(() => roster, [roster])
+  const templateChoices = useMemo(() => [FULL_TEMPLATE_OPTION, ...templates], [templates])
   const writesBlocked = (state?.fileErrors?.length ?? 0) > 0
   const env = {
     platform: state?.platform ?? '',
@@ -432,6 +658,14 @@ function PresetStudioSection() {
   )
   const dirty = mode === 'edit' && draft !== null && (isNew || original === null || draftKey(draft) !== draftKey(original))
   const hasSkillTool = draft !== null && findSkillRows(draft.plugins).length > 0
+  const catalog = inventory?.catalog ?? null
+  const catalogIndex = useMemo(() => catalogLeafIndex(catalog?.tree ?? []), [catalog])
+  const currentLeaves = useMemo(() => (draft === null ? [] : collectCurrentLeaves(draft.plugins)), [draft])
+  const currentLeafMap = useMemo(() => new Map(currentLeaves.map(leaf => [leaf.key, leaf])), [currentLeaves])
+  const extraLeaves = useMemo(
+    () => (inventory === null ? currentLeaves : currentLeaves.filter(leaf => !catalogIndex.has(leaf.key))),
+    [currentLeaves, catalogIndex, inventory],
+  )
 
   const resetSkills = useCallback(() => {
     skillsSeq.current += 1
@@ -441,26 +675,31 @@ function PresetStudioSection() {
     setManualSkill('')
   }, [])
 
+  useEffect(() => {
+    if (mode !== 'edit' || draft === null) return
+    if (!hasSkillTool || skills.status !== 'idle') return
+    void refreshSkills(draft.base || draft.id, draft.id)
+  }, [mode, draft, hasSkillTool, skills.status, refreshSkills])
+
   const startNew = () => {
-    const preferred = templates.find(row => row.id === 'standard' && row.broken === undefined)
-      ?? templates.find(row => row.broken === undefined)
-      ?? templates[0]
+    const preferred = FULL_TEMPLATE_OPTION
     setNewForm({
-      templateId: preferred?.id ?? '',
+      templateId: preferred.id,
       id: uniquePresetId(state),
-      name: preferred === undefined ? '' : `${presetName(preferred)} 副本`,
+      name: `${presetName(preferred)} 副本`,
     })
     setFormError(null)
     setError(null)
     setNotice(null)
+    setToolNote(null)
     setMode('new')
   }
 
   const handleTemplateChange = event => {
     const nextId = event.target.value
     setNewForm(current => {
-      const previous = roster.find(row => row.id === current.templateId)
-      const next = roster.find(row => row.id === nextId)
+      const previous = templateChoices.find(row => row.id === current.templateId)
+      const next = templateChoices.find(row => row.id === nextId)
       const previousAuto = previous === undefined ? '' : `${presetName(previous)} 副本`
       const nextAuto = next === undefined ? '' : `${presetName(next)} 副本`
       const name = current.name.trim().length === 0 || current.name === previousAuto ? nextAuto : current.name
@@ -501,7 +740,7 @@ function PresetStudioSection() {
         description: template.description ?? '',
         order: '100',
         base: templateId,
-        plugins: template.plugins,
+        plugins: normalizeGroups(template.plugins, env),
       }
       setDraft(next)
       setOriginal(null)
@@ -509,6 +748,7 @@ function PresetStudioSection() {
       setMode('edit')
       setError(null)
       setNotice(null)
+      setToolNote(null)
       setTab('visual')
       setJsonText('')
       setJsonError(null)
@@ -517,6 +757,7 @@ function PresetStudioSection() {
       setManualSkill('')
       if (findSkillRows(next.plugins).length > 0) void refreshSkills(templateId)
       else resetSkills()
+      void loadInventory()
     } catch (caught) {
       setFormError(messageOf(caught))
     } finally {
@@ -526,12 +767,14 @@ function PresetStudioSection() {
 
   const editSpec = spec => {
     const next = toDraft(spec)
+    next.plugins = normalizeGroups(next.plugins, env)
     setDraft(next)
     setOriginal(cloneValue(next))
     setIsNew(false)
     setMode('edit')
     setError(null)
     setNotice(null)
+    setToolNote(null)
     setTab('visual')
     setJsonText('')
     setJsonError(null)
@@ -539,6 +782,7 @@ function PresetStudioSection() {
     setManualSkill('')
     if (findSkillRows(next.plugins).length > 0) void refreshSkills(next.base || next.id, next.id)
     else resetSkills()
+    void loadInventory()
   }
 
   const goList = () => {
@@ -553,6 +797,7 @@ function PresetStudioSection() {
     setIsNew(false)
     setError(null)
     setNotice(null)
+    setToolNote(null)
     setTab('visual')
     setJsonText('')
     setJsonError(null)
@@ -570,11 +815,20 @@ function PresetStudioSection() {
     })
   }
 
-  const handleToggleRow = (rowPath, disabled) => {
-    setDraft(current => {
-      if (current === null) return current
-      return { ...current, plugins: updateRowDisabled(current.plugins, rowPath, disabled) }
-    })
+  const handleCatalogToggle = (node, ancestors, checked) => {
+    if (draft === null) return
+    const result = applyCatalogToggle(draft.plugins, node, ancestors, checked)
+    setDraft({ ...draft, plugins: result.plugins })
+    setToolNote(result.note)
+  }
+
+  const handleExtraToggle = (leaf, checked) => {
+    if (draft === null) return
+    const plugins = checked
+      ? enableLeaf(draft.plugins, leaf.row, [])
+      : disableLeaf(draft.plugins, leaf.key)
+    setDraft({ ...draft, plugins })
+    setToolNote(null)
   }
 
   const toggleSkill = (name, allowed) => {
@@ -622,8 +876,9 @@ function PresetStudioSection() {
       setJsonError(messageOf(caught))
       return null
     }
+    const normalized = normalizeGroups(parsed, env)
     setJsonError(null)
-    return parsed
+    return normalized
   }
 
   const applyJson = () => {
@@ -662,6 +917,8 @@ function PresetStudioSection() {
       plugins = parsed
       setDraft(current => current === null ? current : { ...current, plugins: parsed })
     }
+    plugins = normalizeGroups(plugins, env)
+    setDraft(current => current === null ? current : { ...current, plugins })
     const id = draft.id.trim()
     const name = draft.name.trim()
     const description = draft.description.trim()
@@ -703,6 +960,7 @@ function PresetStudioSection() {
         },
       })
       const next = toDraft(response.preset)
+      next.plugins = normalizeGroups(next.plugins, env)
       setDraft(next)
       setOriginal(cloneValue(next))
       setIsNew(false)
@@ -710,7 +968,9 @@ function PresetStudioSection() {
       setTab('visual')
       setJsonText('')
       setJsonError(null)
+      setToolNote(null)
       setNotice('已保存。新会话会使用新版本；已经开始的会话保持原组合。可在「Agent 预设」页把它设为默认。')
+      void loadInventory(true)
       try {
         await refreshState()
       } catch (caught) {
@@ -735,6 +995,7 @@ function PresetStudioSection() {
     try {
       await api('delete', { method: 'POST', body: { id: draft.id } })
       await refreshState()
+      void loadInventory(true)
       skillsSeq.current += 1
       setMode('list')
       setDraft(null)
@@ -742,6 +1003,7 @@ function PresetStudioSection() {
       setIsNew(false)
       setNotice(null)
       setError(null)
+      setToolNote(null)
       setTab('visual')
       setJsonText('')
       setJsonError(null)
@@ -769,7 +1031,15 @@ function PresetStudioSection() {
 
   const selectedTemplate = newForm.templateId.length === 0
     ? undefined
-    : roster.find(row => row.id === newForm.templateId)
+    : templateChoices.find(row => row.id === newForm.templateId)
+  const hostPromptSections = inventory?.hostPrompt?.sections ?? []
+  const harnessIdentity = hostPromptSections.find(section => section.name === 'harness:identity')?.text ?? ''
+  const otherHostSections = hostPromptSections.filter(
+    section => section.name !== 'harness:identity' && typeof section.text === 'string' && section.text.trim().length > 0,
+  )
+  const catalogLeavesCount = inventory?.catalog?.counts?.leaves ?? 0
+  const catalogPresentCount = currentLeaves.filter(leaf => catalogIndex.has(leaf.key)).length
+  const catalogWarnings = inventory?.catalog?.warnings ?? []
 
   if (loading && state === null) {
     return <div className="ps-root"><p className="ps-loading">正在读取预设…</p></div>
@@ -789,9 +1059,9 @@ function PresetStudioSection() {
       <header className="ps-header">
         <h2 className="ps-title">手动创建预设</h2>
         <p className="ps-intro">
-          以现有预设为模板，手工修改系统提示词、开关工具与插件、屏蔽技能。保存后，新会话可在「Agent 预设」页选用或设为默认。
+          以现有预设为模板，手工修改系统提示词、开关工具与插件、屏蔽技能。全量目录会列出所有预设的插件行以及宿主层的 link 插件和常驻工具（例如 compress）。保存后，新会话可在「Agent 预设」页选用或设为默认。
         </p>
-        <p className="ps-note">预设是一个插件行列表；这里把常用的 persona 前缀、工具行和 <code>excludedSkills</code> 做成了可视化编辑，另外保留完整 JSON 编辑。</p>
+        <p className="ps-note">预设是一个插件行列表；宿主层的插件和工具由 profile 或运行时统一提供，不随预设变化。这里保留完整 JSON 编辑。</p>
       </header>
 
       {state?.fileErrors?.length > 0
@@ -832,7 +1102,7 @@ function PresetStudioSection() {
                         <code className="ps-card-id">{spec.id}</code>
                         <p className="ps-card-desc">{spec.description || '（没有说明）'}</p>
                         <span className="ps-card-meta">
-                          {spec.base ? <span className="ps-tag">模板 {spec.base}</span> : null}
+                          {spec.base ? <span className="ps-tag">模板 {templateBaseLabel(spec.base)}</span> : null}
                           {spec.broken !== undefined || spec.registrationError !== undefined
                             ? <span className="ps-tag ps-tag-danger">加载失败</span>
                             : null}
@@ -863,9 +1133,9 @@ function PresetStudioSection() {
               <label className="ps-field">
                 <span className="ps-label">模板</span>
                 <select className="ps-select" value={newForm.templateId} onChange={handleTemplateChange} disabled={creating}>
-                  {templates.map(row => (
+                  {templateChoices.map(row => (
                     <option key={row.id} value={row.id} disabled={row.broken !== undefined}>
-                      {presetName(row)}（{row.id}）{row.broken === undefined ? '' : ' — 加载失败'}
+                      {presetName(row)}（{row.id === FULL_TEMPLATE_ID ? '完整兼容组合' : row.id}）{row.broken === undefined ? '' : ' — 加载失败'}
                     </option>
                   ))}
                 </select>
@@ -925,7 +1195,7 @@ function PresetStudioSection() {
                 <h3 className="ps-editor-title">{isNew ? '创建预设' : `编辑预设 · ${draft.name || draft.id}`}</h3>
                 <p className="ps-editor-sub">
                   ID：<code>{draft.id}</code>
-                  {draft.base ? ` · 模板：${draft.base}` : ''}
+                  {draft.base ? ` · 模板：${templateBaseLabel(draft.base)}` : ''}
                 </p>
                 <div className="ps-card-meta">
                   {currentRow?.isDefault === true ? <span className="ps-tag ps-tag-primary">新会话默认</span> : null}
@@ -984,7 +1254,7 @@ function PresetStudioSection() {
                 </label>
                 <label className="ps-field">
                   <span className="ps-label">模板</span>
-                  <input className="ps-input" value={draft.base || '（无）'} disabled readOnly />
+                  <input className="ps-input" value={draft.base ? templateBaseLabel(draft.base) : '（无）'} disabled readOnly />
                 </label>
               </div>
               <label className="ps-field">
@@ -1012,7 +1282,7 @@ function PresetStudioSection() {
                   <div className="ps-panel">
                     <div className="ps-section-head">
                       <h3 className="ps-section-title">系统提示词</h3>
-                      <p className="ps-section-desc">这里修改预设的 persona 前缀。模型、工具和技能还会各自提供提示；其他部分的系统提示不在此处显示。</p>
+                      <p className="ps-section-desc">这里只修改预设的 persona 前缀。完整的系统提示还包含宿主固定身份句，以及工具、技能和其他插件贡献的提示；宿主级部分在下方只读显示。</p>
                     </div>
                     <textarea
                       className="ps-textarea"
@@ -1026,16 +1296,162 @@ function PresetStudioSection() {
                       ? <p className="ps-hint">当前模板没有 persona 行；填写内容并保存时会自动在开头新增一行。</p>
                       : null}
                     <p className="ps-hint">支持 <code>{'{{model}}'}</code> 占位符，由 DSH 在模型请求时替换。</p>
+                    {harnessIdentity.length > 0
+                      ? (
+                        <div className="ps-identity">
+                          <span className="ps-identity-label">宿主固定身份句（只读） · <code>harness:identity</code></span>
+                          <code className="ps-identity-text">{harnessIdentity}</code>
+                          <p className="ps-hint">这句由宿主 system-prompt 提供，不是 persona 行，也不受预设开关控制；所有预设默认都有。</p>
+                        </div>
+                      )
+                      : null}
                   </div>
 
                   <div className="ps-panel">
                     <div className="ps-section-head">
-                      <h3 className="ps-section-title">工具与插件</h3>
-                      <p className="ps-section-desc">勾选表示启用。一个插件行可能注册多个模型工具，它们一起开关；关闭一个组会同时停用组内工具，关闭「自动压缩与结果裁剪」也会移除该组提供的 /compact 命令。带「条件启用」的行由平台或运行环境决定，可切到 JSON 源码手动覆盖。</p>
+                      <h3 className="ps-section-title">工具与插件（全量目录）</h3>
+                      <p className="ps-section-desc">下面列出从所有预设合并出的全部插件行。当前预设没有的条目也会显示为未勾选；勾选后会加入当前预设，必要时连同其分组一起加入。一个插件行可能注册多个模型工具，它们一起开关。</p>
                     </div>
-                    <div className="ps-tree">
-                      <ToolTree rows={draft.plugins} env={env} onToggle={handleToggleRow} />
+                    {toolNote === null ? null : <Banner tone="warning">{toolNote}</Banner>}
+                    {inventory !== null && inventoryError !== null
+                      ? <Banner tone="warning">刷新全量目录失败：{inventoryError}</Banner>
+                      : null}
+                    {catalogWarnings.length > 0
+                      ? <Banner tone="warning">目录合并提示：{catalogWarnings.join('；')}</Banner>
+                      : null}
+                    {inventory === null
+                      ? (
+                        <>
+                          {inventoryLoading ? <p className="ps-loading">正在读取全部预设的插件目录…</p> : null}
+                          {inventoryError !== null ? <Banner tone="error">读取全量目录失败：{inventoryError}</Banner> : null}
+                          {!inventoryLoading
+                            ? (
+                              <div>
+                                <button type="button" className="ps-button ps-button-outline ps-button-sm" onClick={() => { void loadInventory(true) }}>
+                                  重新读取目录
+                                </button>
+                              </div>
+                            )
+                            : null}
+                        </>
+                      )
+                      : (
+                        <>
+                          <div className="ps-catalog-meta">
+                            <span>全量目录：{catalogLeavesCount} 个可开关项</span>
+                            <span>当前预设已包含：{catalogPresentCount} 个</span>
+                            {inventoryLoading ? <span>正在刷新…</span> : null}
+                          </div>
+                          <p className="ps-hint">分组行只作结构，实际开关在每个工具/插件行上。标准终端与持久终端工具注册同名工具，原生/PTC 工具根互斥：勾选其中一项会自动停用另一项；缺失分组首次加入时会带上组内服务和成员。</p>
+                          <div className="ps-tree ps-catalog-tree">
+                            <CatalogTree
+                              nodes={inventory.catalog.tree}
+                              current={currentLeafMap}
+                              env={env}
+                              onToggle={handleCatalogToggle}
+                              saving={saving}
+                            />
+                          </div>
+                          {extraLeaves.length > 0
+                            ? (
+                              <div className="ps-extra-leaves">
+                                <h4 className="ps-subhead">当前预设独有的额外行</h4>
+                                <div className="ps-tree">
+                                  {extraLeaves.map(leaf => (
+                                    <ExtraLeaf
+                                      key={leaf.key}
+                                      leaf={leaf}
+                                      env={env}
+                                      onToggle={handleExtraToggle}
+                                      saving={saving}
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            )
+                            : null}
+                        </>
+                      )}
+                  </div>
+
+                  <div className="ps-panel">
+                    <div className="ps-section-head">
+                      <h3 className="ps-section-title">宿主常驻（所有预设共享）</h3>
+                      <p className="ps-section-desc">这些插件和工具来自 profile 的 link/npm 安装或宿主运行时，全局生效，不属于某个预设，不能在这个页面按预设开关。compress、文件认领和公共黑板等就在这里。</p>
                     </div>
+                    {inventory === null
+                      ? <p className="ps-loading">正在读取宿主插件与工具…</p>
+                      : (
+                        <>
+                          {inventory.profilePlugins?.error
+                            ? <Banner tone="warning">读取 profile 插件失败：{inventory.profilePlugins.error}</Banner>
+                            : null}
+                          {(inventory.profilePlugins?.items?.length ?? 0) > 0
+                            ? (
+                              <div className="ps-host-section">
+                                <h4 className="ps-subhead">宿主插件（profile 安装）</h4>
+                                <div className="ps-host-list">
+                                  {(inventory.profilePlugins.items ?? []).map(plugin => (
+                                    <div key={plugin.name} className="ps-host-row">
+                                      <input className="ps-checkbox" type="checkbox" checked disabled onChange={() => {}} aria-label={`${plugin.name} 已安装`} />
+                                      <div className="ps-host-text">
+                                        <span className="ps-host-name">{PROFILE_PLUGIN_LABELS[plugin.name] ?? plugin.name}</span>
+                                        <span className="ps-host-meta"><code>{plugin.name}</code> · {plugin.spec}{plugin.linked ? ' · link' : ''}</span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )
+                            : null}
+                          {inventory.hostTools?.error
+                            ? <Banner tone="warning">读取宿主工具失败：{inventory.hostTools.error}</Banner>
+                            : null}
+                          {((inventory.hostTools?.items?.length ?? 0) + (inventory.runtimeTools?.length ?? 0)) > 0
+                            ? (
+                              <div className="ps-host-section">
+                                <h4 className="ps-subhead">宿主 / 运行时工具（只读）</h4>
+                                <p className="ps-hint">这些工具由宿主插件或运行时注册，所有预设共享；其中 team_task_* 等可能只在特定模式下出现。compress 来自 dsh-context-decay，文件认领工具来自 dsh-file-claim。</p>
+                                <div className="ps-host-tools">
+                                  {(inventory.hostTools?.items ?? []).map(tool => (
+                                    <div key={tool.name} className="ps-host-tool-row">
+                                      <input className="ps-checkbox" type="checkbox" checked disabled onChange={() => {}} aria-label={`${tool.name} 宿主常驻`} />
+                                      <div className="ps-tree-text">
+                                        <div className="ps-tree-title">
+                                          <span className="ps-tree-label">{HOST_TOOL_LABELS[tool.name] ?? tool.name}</span>
+                                          {HOST_TOOL_SOURCES[tool.name] !== undefined
+                                            ? <span className="ps-badge">{HOST_TOOL_SOURCES[tool.name]}</span>
+                                            : <span className="ps-badge">宿主工具</span>}
+                                        </div>
+                                        <div className="ps-host-meta"><code>{tool.name}</code></div>
+                                        {tool.description
+                                          ? <div className="ps-host-desc">{tool.description}</div>
+                                          : null}
+                                      </div>
+                                    </div>
+                                  ))}
+                                  {(inventory.runtimeTools ?? []).map(tool => (
+                                    <div key={tool.name} className="ps-host-tool-row">
+                                      <input className="ps-checkbox" type="checkbox" checked disabled onChange={() => {}} aria-label={`${tool.name} 运行时工具`} />
+                                      <div className="ps-tree-text">
+                                        <div className="ps-tree-title">
+                                          <span className="ps-tree-label">{HOST_TOOL_LABELS[tool.name] ?? tool.name}</span>
+                                          <span className="ps-badge">运行时</span>
+                                          {tool.source ? <span className="ps-badge">{tool.source}</span> : null}
+                                        </div>
+                                        <div className="ps-host-meta"><code>{tool.name}</code></div>
+                                        {tool.description
+                                          ? <div className="ps-host-desc">{tool.description}</div>
+                                          : null}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )
+                            : null}
+                        </>
+                      )}
                   </div>
 
                   <div className="ps-panel">
@@ -1111,6 +1527,45 @@ function PresetStudioSection() {
                           <p className="ps-hint">技能清单按当前模板读取；工作目录特有的技能可能不在列表里，可以手动输入。</p>
                         </>
                       )}
+                  </div>
+
+                  <div className="ps-panel">
+                    <div className="ps-section-head">
+                      <h3 className="ps-section-title">宿主级系统提示（只读）</h3>
+                      <p className="ps-section-desc">这些提示段由宿主 system-prompt 和其他宿主插件提供，不随预设变化。上方 persona 文本框只覆盖其中的预设 persona 前缀。</p>
+                    </div>
+                    {inventory?.hostPrompt?.error
+                      ? <Banner tone="warning">读取宿主级提示失败：{inventory.hostPrompt.error}</Banner>
+                      : null}
+                    {harnessIdentity.length > 0
+                      ? (
+                        <div className="ps-identity">
+                          <span className="ps-identity-label">固定身份句 · <code>harness:identity</code></span>
+                          <code className="ps-identity-text">{harnessIdentity}</code>
+                        </div>
+                      )
+                      : null}
+                    {otherHostSections.length > 0
+                      ? (
+                        <details className="ps-host-prompt-details">
+                          <summary>查看其余 {otherHostSections.length} 段宿主级提示</summary>
+                          <div className="ps-host-prompt-list">
+                            {otherHostSections.map(section => (
+                              <div key={section.name} className="ps-host-prompt-section">
+                                <div className="ps-host-prompt-name">
+                                  {PROMPT_SOURCE_LABELS[section.name] ?? section.name}
+                                  <code>{section.name}</code>
+                                </div>
+                                <pre className="ps-host-prompt-text">{section.text}{section.truncated ? '\n…（已截断）' : ''}</pre>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      )
+                      : null}
+                    {inventory === null
+                      ? <p className="ps-note">宿主级提示清单会随全量目录一起加载。</p>
+                      : null}
                   </div>
                 </>
               )
