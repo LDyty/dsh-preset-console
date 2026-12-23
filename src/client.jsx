@@ -8,7 +8,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { STYLE } from './client-style.js'
 import {
-  cloneValue, disableLeaf, enableCatalogLeaf, enableLeaf, evaluateCondition, findRowEntry, isJsExpr, isRecord, normalizeGroups, rowKey, walkRows,
+  cloneValue, disableLeaf, enableCatalogLeaf, enableLeaf, evaluateCondition, findRowEntry, isJsExpr, isRecord,
+  isReservedRow, normalizeGroups, normalizeToolFilter, rowKey, TOOL_FILTER_RESERVED_TOOL, walkRows,
 } from './rows.js'
 
 const API_ROOT = 'api/preset-console'
@@ -313,6 +314,14 @@ function validatePlugins(rows) {
   }
 }
 
+function safeToolFilter(value) {
+  try {
+    return normalizeToolFilter(value)
+  } catch {
+    return { deny: [] }
+  }
+}
+
 function toDraft(spec) {
   return {
     id: spec.id,
@@ -320,6 +329,7 @@ function toDraft(spec) {
     description: spec.description ?? '',
     order: String(spec.order ?? 100),
     base: spec.base ?? '',
+    toolFilter: safeToolFilter(spec.toolFilter),
     plugins: cloneValue(spec.plugins ?? []),
   }
 }
@@ -331,6 +341,7 @@ function draftKey(draft) {
     description: draft.description.trim(),
     order: Number(draft.order === '' ? 100 : draft.order),
     base: (draft.base ?? '').trim(),
+    toolFilter: safeToolFilter(draft.toolFilter),
     plugins: draft.plugins,
   })
 }
@@ -369,7 +380,7 @@ function catalogLeafIndex(tree) {
 function collectCurrentLeaves(rows) {
   const leaves = []
   walkRows(rows, (row, path) => {
-    if (row.group !== true) leaves.push({ key: rowKey(row), row, path })
+    if (row.group !== true && !isReservedRow(row)) leaves.push({ key: rowKey(row), row, path })
   })
   return leaves
 }
@@ -409,6 +420,252 @@ function sourceBadge(source) {
   return label === undefined ? null : <span className="ps-badge">来自{label}</span>
 }
 
+function configValueAt(config, path) {
+  let cursor = config
+  for (const key of path) {
+    if (!isRecord(cursor) || !Object.hasOwn(cursor, key)) return undefined
+    cursor = cursor[key]
+  }
+  return cursor
+}
+
+function configWithField(config, path, value, unset) {
+  const next = cloneValue(isRecord(config) ? config : {})
+  let cursor = next
+  for (let index = 0; index < path.length - 1; index += 1) {
+    const key = path[index]
+    if (!isRecord(cursor[key])) cursor[key] = {}
+    cursor = cursor[key]
+  }
+  const last = path[path.length - 1]
+  if (unset) delete cursor[last]
+  else cursor[last] = value
+  return next
+}
+
+function fieldTypeLabel(field) {
+  if (field.type === 'enum') return '枚举'
+  if (field.type === 'boolean') return '布尔'
+  if (field.type === 'number') return '数字'
+  if (field.type === 'string') return '字符串'
+  if (field.type === 'object') return '对象'
+  if (field.type === 'array') return '数组'
+  return field.type
+}
+
+function optionLabel(value) {
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+function ConfigFieldControl({ field, value, disabled, onSet, onUnset }) {
+  const reset = value === undefined
+    ? null
+    : (
+      <button type="button" className="ps-button ps-button-outline ps-button-sm" onClick={onUnset} disabled={disabled}>
+        恢复默认
+      </button>
+    )
+  if (field.type === 'boolean') {
+    const checked = typeof value === 'boolean' ? value : field.default === true
+    return (
+      <label className="ps-config-control ps-inline">
+        <input
+          className="ps-checkbox"
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={event => { onSet(event.target.checked) }}
+        />
+        <span>{value === undefined ? `默认：${field.default === true ? '开' : '关'}` : value ? '开' : '关'}</span>
+        {reset}
+      </label>
+    )
+  }
+  if (field.type === 'number') {
+    return (
+      <span className="ps-config-control">
+        <input
+          className="ps-input ps-config-input-number"
+          type="number"
+          value={value ?? ''}
+          min={field.min}
+          max={field.max}
+          step={field.step ?? 'any'}
+          placeholder={field.default === undefined ? '未设置' : String(field.default)}
+          disabled={disabled}
+          onChange={event => {
+            const raw = event.target.value
+            if (raw === '') { onUnset(); return }
+            const parsed = Number(raw)
+            if (Number.isFinite(parsed)) onSet(parsed)
+          }}
+        />
+        {reset}
+      </span>
+    )
+  }
+  if (field.type === 'string') {
+    return (
+      <span className="ps-config-control">
+        <input
+          className="ps-input"
+          type="text"
+          value={typeof value === 'string' ? value : ''}
+          placeholder={field.default === undefined ? '未设置' : String(field.default)}
+          disabled={disabled}
+          onChange={event => { onSet(event.target.value) }}
+        />
+        {reset}
+      </span>
+    )
+  }
+  if (field.type === 'enum' && Array.isArray(field.options)) {
+    const options = field.options
+    let current = value === undefined ? -1 : options.findIndex(option => JSON.stringify(option) === JSON.stringify(value))
+    const extra = current === -1 && value !== undefined
+    return (
+      <span className="ps-config-control">
+        <select
+          className="ps-select"
+          value={String(current === -1 && extra ? options.length : current)}
+          disabled={disabled}
+          onChange={event => {
+            const index = Number(event.target.value)
+            if (index === -1) onUnset()
+            else if (index >= 0 && index < options.length) onSet(options[index])
+          }}
+        >
+          <option value="-1">使用默认{field.default === undefined ? '' : `（${optionLabel(field.default)}）`}</option>
+          {options.map((option, index) => (
+            <option key={`${index}-${optionLabel(option)}`} value={String(index)}>{optionLabel(option)}</option>
+          ))}
+          {extra ? <option value={String(options.length)}>当前值：{optionLabel(value)}</option> : null}
+        </select>
+        {reset}
+      </span>
+    )
+  }
+  return <span className="ps-hint">下方 JSON 编辑</span>
+}
+
+function RowConfigEditor({ row, schemaState, onChange, onClose, saving }) {
+  const config = isRecord(row.config) ? row.config : {}
+  const [text, setText] = useState(JSON.stringify(config, null, 2))
+  const [error, setError] = useState(null)
+  const [showJson, setShowJson] = useState(false)
+  useEffect(() => {
+    setText(JSON.stringify(isRecord(row.config) ? row.config : {}, null, 2))
+    setError(null)
+  }, [row.config])
+  const fields = schemaState?.status === 'ready' ? (schemaState.fields ?? []) : []
+  useEffect(() => {
+    if (schemaState !== undefined && schemaState.status !== 'loading'
+      && (schemaState.status !== 'ready' || (schemaState.fields?.length ?? 0) === 0)) {
+      setShowJson(true)
+    }
+  }, [schemaState])
+  const update = next => {
+    setText(JSON.stringify(next, null, 2))
+    setError(null)
+    onChange(next)
+  }
+  const applyJson = () => {
+    let parsed
+    try {
+      parsed = JSON.parse(text)
+    } catch (caught) {
+      setError(`JSON 解析失败：${messageOf(caught)}`)
+      return
+    }
+    if (!isRecord(parsed)) {
+      setError('插件配置必须是 JSON 对象')
+      return
+    }
+    update(parsed)
+  }
+  return (
+    <div className="ps-config-editor">
+      <div className="ps-config-head">
+        <span className="ps-config-title">行配置 · <code>{row.name}</code></span>
+        <button type="button" className="ps-button ps-button-outline ps-button-sm" onClick={onClose}>收起</button>
+      </div>
+      <p className="ps-hint">字段来自插件导出的 <code>Config</code> 定义；留空或恢复默认会移除显式配置。嵌套对象展开为点路径，数组和复杂对象可直接改下方 JSON。</p>
+      {schemaState === undefined || schemaState.status === 'loading'
+        ? <p className="ps-loading">正在读取插件配置定义…</p>
+        : null}
+      {schemaState?.status === 'error'
+        ? <Banner tone="warning">读取配置定义失败：{schemaState.error}</Banner>
+        : null}
+      {schemaState?.status === 'absent'
+        ? <p className="ps-note">该插件没有导出 <code>Config</code>；可直接编辑下方 JSON。</p>
+        : null}
+      {schemaState?.status === 'builtin'
+        ? <p className="ps-note">这是 Cordis 内置行，没有可读取的插件 Config；可直接编辑下方 JSON。</p>
+        : null}
+      {schemaState?.status === 'unsupported'
+        ? <p className="ps-note">该插件的 <code>Config</code> 不是可枚举的 Schemastery 对象；请用下方 JSON 编辑。</p>
+        : null}
+      {schemaState?.status === 'unavailable'
+        ? <p className="ps-note">{schemaState.error ?? '当前宿主无法读取插件配置定义。'}</p>
+        : null}
+      {schemaState?.status === 'ready' && fields.length > 0
+        ? (
+          <div className="ps-config-fields">
+            {fields.map(field => {
+              const value = configValueAt(config, field.path)
+              const details = [
+                fieldTypeLabel(field),
+                field.required === true ? '必填' : null,
+                field.default !== undefined ? `默认 ${JSON.stringify(field.default)}` : null,
+              ].filter(Boolean).join(' · ')
+              return (
+                <div key={field.name} className="ps-config-field">
+                  <div className="ps-config-field-label">
+                    <code>{field.name}</code>
+                    <span className="ps-hint">{details}</span>
+                    {field.description ? <span className="ps-hint">{field.description}</span> : null}
+                  </div>
+                  <ConfigFieldControl
+                    field={field}
+                    value={value}
+                    disabled={saving}
+                    onSet={next => { update(configWithField(config, field.path, next, false)) }}
+                    onUnset={() => { update(configWithField(config, field.path, undefined, true)) }}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        )
+        : null}
+      {schemaState?.status === 'ready' && fields.length === 0
+        ? <p className="ps-note">该插件的 <code>Config</code> 没有顶层字段；可直接编辑下方 JSON。</p>
+        : null}
+      <div className="ps-config-json-block">
+        <button type="button" className="ps-button ps-button-outline ps-button-sm" onClick={() => { setShowJson(open => !open) }}>
+          {showJson ? '收起 JSON 源码' : '编辑 JSON 源码'}
+        </button>
+        {showJson
+          ? (
+            <>
+              <textarea
+                className="ps-json ps-config-json"
+                value={text}
+                onChange={event => { setText(event.target.value); setError(null) }}
+                spellCheck={false}
+              />
+              {error === null ? null : <Banner tone="error">{error}</Banner>}
+              <div className="ps-json-actions">
+                <button type="button" className="ps-button ps-button-outline ps-button-sm" onClick={applyJson} disabled={saving}>应用 JSON</button>
+              </div>
+            </>
+          )
+          : null}
+      </div>
+    </div>
+  )
+}
+
 function LeafCheckbox({ checked, indeterminate, disabled, label, onChange }) {
   const assignRef = useCallback(element => {
     if (element !== null) element.indeterminate = indeterminate
@@ -426,13 +683,17 @@ function LeafCheckbox({ checked, indeterminate, disabled, label, onChange }) {
   )
 }
 
-function CatalogLeaf({ node, ancestors, current, env, onToggle, saving }) {
+function CatalogLeaf({
+  node, ancestors, current, env, onToggle, saving,
+  configEditorKey, onOpenConfig, onCloseConfig, onConfigChange, schemaCache,
+}) {
   const present = current !== undefined
   const state = present ? evaluateCondition(current.row.disabled, env) : { known: true, disabled: false }
   const conditional = present && !state.known
   const checked = present && state.known && !state.disabled
   const label = rowLabel(node.row)
   const row = present ? current.row : node.row
+  const schemaState = schemaCache?.[node.row.name]
   return (
     <div className="ps-catalog-leaf">
       <div className="ps-tree-row">
@@ -467,11 +728,39 @@ function CatalogLeaf({ node, ancestors, current, env, onToggle, saving }) {
           </details>
         )
         : null}
+      <div className="ps-row-actions">
+        {present
+          ? (
+            <button
+              type="button"
+              className="ps-button ps-button-outline ps-button-sm"
+              onClick={() => { onOpenConfig(node.key, node.row.name) }}
+              disabled={saving}
+            >
+              编辑行配置
+            </button>
+          )
+          : <span className="ps-hint">启用后可编辑行配置</span>}
+      </div>
+      {present && configEditorKey === node.key
+        ? (
+          <RowConfigEditor
+            row={current.row}
+            schemaState={schemaState}
+            onChange={next => { onConfigChange(node.key, next) }}
+            onClose={onCloseConfig}
+            saving={saving}
+          />
+        )
+        : null}
     </div>
   )
 }
 
-function CatalogTree({ nodes, ancestors = [], current, env, onToggle, saving }) {
+function CatalogTree({
+  nodes, ancestors = [], current, env, onToggle, saving,
+  configEditorKey, onOpenConfig, onCloseConfig, onConfigChange, schemaCache,
+}) {
   if (!Array.isArray(nodes)) return null
   return nodes.map(node => {
     if (!isRecord(node)) return null
@@ -491,6 +780,11 @@ function CatalogTree({ nodes, ancestors = [], current, env, onToggle, saving }) 
               env={env}
               onToggle={onToggle}
               saving={saving}
+              configEditorKey={configEditorKey}
+              onOpenConfig={onOpenConfig}
+              onCloseConfig={onCloseConfig}
+              onConfigChange={onConfigChange}
+              schemaCache={schemaCache}
             />
           </div>
         </div>
@@ -505,16 +799,25 @@ function CatalogTree({ nodes, ancestors = [], current, env, onToggle, saving }) 
         env={env}
         onToggle={onToggle}
         saving={saving}
+        configEditorKey={configEditorKey}
+        onOpenConfig={onOpenConfig}
+        onCloseConfig={onCloseConfig}
+        onConfigChange={onConfigChange}
+        schemaCache={schemaCache}
       />
     )
   })
 }
 
-function ExtraLeaf({ leaf, env, onToggle, saving }) {
+function ExtraLeaf({
+  leaf, env, onToggle, saving,
+  configEditorKey, onOpenConfig, onCloseConfig, onConfigChange, schemaCache,
+}) {
   const state = evaluateCondition(leaf.row.disabled, env)
   const conditional = !state.known
   const checked = state.known && !state.disabled
   const label = rowLabel(leaf.row)
+  const schemaState = schemaCache?.[leaf.row.name]
   return (
     <div className="ps-catalog-leaf">
       <div className="ps-tree-row">
@@ -542,6 +845,27 @@ function ExtraLeaf({ leaf, env, onToggle, saving }) {
             <summary>查看配置</summary>
             <pre>{JSON.stringify(leaf.row.config, null, 2)}</pre>
           </details>
+        )
+        : null}
+      <div className="ps-row-actions">
+        <button
+          type="button"
+          className="ps-button ps-button-outline ps-button-sm"
+          onClick={() => { onOpenConfig(leaf.key, leaf.row.name) }}
+          disabled={saving}
+        >
+          编辑行配置
+        </button>
+      </div>
+      {configEditorKey === leaf.key
+        ? (
+          <RowConfigEditor
+            row={leaf.row}
+            schemaState={schemaState}
+            onChange={next => { onConfigChange(leaf.key, next) }}
+            onClose={onCloseConfig}
+            saving={saving}
+          />
         )
         : null}
     </div>
@@ -574,9 +898,16 @@ function PresetConsoleSection() {
   const [inventoryLoading, setInventoryLoading] = useState(false)
   const [inventoryError, setInventoryError] = useState(null)
   const [toolNote, setToolNote] = useState(null)
+  const [toolDetail, setToolDetail] = useState({ status: 'idle', id: '', items: [], note: '', error: null })
+  const [toolQuery, setToolQuery] = useState('')
+  const [manualDenied, setManualDenied] = useState('')
+  const [schemaCache, setSchemaCache] = useState({})
+  const [configEditorKey, setConfigEditorKey] = useState(null)
   const inventoryRef = useRef(null)
   const inventoryInFlight = useRef(false)
   const skillsSeq = useRef(0)
+  const toolSeq = useRef(0)
+  const schemaRef = useRef(new Map())
 
   const refreshState = useCallback(async () => {
     const payload = await api('state')
@@ -648,6 +979,43 @@ function PresetConsoleSection() {
     }
   }, [])
 
+  const loadToolDetail = useCallback(async id => {
+    const target = typeof id === 'string' ? id.trim() : ''
+    if (target.length === 0) return
+    const ticket = ++toolSeq.current
+    setToolDetail({ status: 'loading', id: target, items: [], note: '', error: null })
+    try {
+      const payload = await api(`tools?id=${encodeURIComponent(target)}`)
+      if (ticket !== toolSeq.current) return
+      setToolDetail({
+        status: 'ready',
+        id: target,
+        items: payload.tools?.items ?? [],
+        note: payload.tools?.note ?? '',
+        error: null,
+      })
+    } catch (caught) {
+      if (ticket !== toolSeq.current) return
+      setToolDetail({ status: 'error', id: target, items: [], note: '', error: messageOf(caught) })
+    }
+  }, [])
+
+  const loadSchema = useCallback(async name => {
+    const target = typeof name === 'string' ? name.trim() : ''
+    if (target.length === 0) return
+    const existing = schemaRef.current.get(target)
+    if (existing !== undefined) return
+    schemaRef.current.set(target, { status: 'loading', fields: [] })
+    setSchemaCache(Object.fromEntries(schemaRef.current.entries()))
+    try {
+      const payload = await api(`plugin-schema?name=${encodeURIComponent(target)}`)
+      schemaRef.current.set(target, payload.schema ?? { status: 'error', fields: [], error: '插件配置定义返回为空' })
+    } catch (caught) {
+      schemaRef.current.set(target, { status: 'error', fields: [], error: messageOf(caught) })
+    }
+    setSchemaCache(Object.fromEntries(schemaRef.current.entries()))
+  }, [])
+
   const roster = state?.roster ?? []
   const templates = useMemo(() => roster, [roster])
   const templateChoices = useMemo(() => [FULL_TEMPLATE_OPTION, ...templates], [templates])
@@ -659,6 +1027,16 @@ function PresetConsoleSection() {
   const currentRow = useMemo(
     () => (draft === null ? undefined : roster.find(row => row.id === draft.id)),
     [roster, draft],
+  )
+  const toolTargetId = useMemo(() => {
+    if (draft === null) return ''
+    if (!isNew && typeof draft.id === 'string' && draft.id.length > 0) return draft.id
+    const base = typeof draft.base === 'string' ? draft.base : ''
+    return base.length === 0 || base === FULL_TEMPLATE_ID ? 'standard' : base
+  }, [draft, isNew])
+  const deniedToolSet = useMemo(
+    () => new Set(safeToolFilter(draft?.toolFilter).deny),
+    [draft?.toolFilter],
   )
   const dirty = mode === 'edit' && draft !== null && (isNew || original === null || draftKey(draft) !== draftKey(original))
   const hasSkillTool = draft !== null && findSkillRows(draft.plugins).length > 0
@@ -684,6 +1062,12 @@ function PresetConsoleSection() {
     if (!hasSkillTool || skills.status !== 'idle') return
     void refreshSkills(draft.base || draft.id, draft.id)
   }, [mode, draft, hasSkillTool, skills.status, refreshSkills])
+
+  useEffect(() => {
+    if (mode !== 'edit' || draft === null || toolTargetId.length === 0) return
+    if (toolDetail.id === toolTargetId && (toolDetail.status === 'ready' || toolDetail.status === 'loading' || toolDetail.status === 'error')) return
+    void loadToolDetail(toolTargetId)
+  }, [mode, draft, toolTargetId, toolDetail.id, toolDetail.status, loadToolDetail])
 
   const startNew = () => {
     const preferred = FULL_TEMPLATE_OPTION
@@ -744,6 +1128,7 @@ function PresetConsoleSection() {
         description: template.description ?? '',
         order: '100',
         base: templateId,
+        toolFilter: safeToolFilter(template.toolFilter),
         plugins: normalizeGroups(template.plugins, env),
       }
       setDraft(next)
@@ -759,6 +1144,10 @@ function PresetConsoleSection() {
       setFormError(null)
       setSkillFilter('')
       setManualSkill('')
+      setToolQuery('')
+      setManualDenied('')
+      setConfigEditorKey(null)
+      setToolDetail({ status: 'idle', id: '', items: [], note: '', error: null })
       if (findSkillRows(next.plugins).length > 0) void refreshSkills(templateId)
       else resetSkills()
       void loadInventory()
@@ -784,6 +1173,10 @@ function PresetConsoleSection() {
     setJsonError(null)
     setSkillFilter('')
     setManualSkill('')
+    setToolQuery('')
+    setManualDenied('')
+    setConfigEditorKey(null)
+    setToolDetail({ status: 'idle', id: '', items: [], note: '', error: null })
     if (findSkillRows(next.plugins).length > 0) void refreshSkills(next.base || next.id, next.id)
     else resetSkills()
     void loadInventory()
@@ -808,6 +1201,11 @@ function PresetConsoleSection() {
     setSkills({ status: 'idle', items: [], error: null })
     setSkillFilter('')
     setManualSkill('')
+    toolSeq.current += 1
+    setToolDetail({ status: 'idle', id: '', items: [], note: '', error: null })
+    setToolQuery('')
+    setManualDenied('')
+    setConfigEditorKey(null)
   }
 
   const handlePersonaChange = value => {
@@ -833,6 +1231,55 @@ function PresetConsoleSection() {
       : disableLeaf(draft.plugins, leaf.key)
     setDraft({ ...draft, plugins })
     setToolNote(null)
+  }
+
+  const handleRowConfigChange = (key, nextConfig) => {
+    setDraft(current => {
+      if (current === null) return current
+      const plugins = cloneValue(current.plugins)
+      const found = findRowEntry(plugins, key)
+      if (found === undefined) return current
+      if (!isRecord(nextConfig) || Object.keys(nextConfig).length === 0) delete found.row.config
+      else found.row.config = nextConfig
+      return { ...current, plugins }
+    })
+  }
+
+  const openConfigEditor = (key, name) => {
+    setConfigEditorKey(current => current === key ? null : key)
+    void loadSchema(name)
+  }
+
+  const setDeniedTools = names => {
+    const deny = [...new Set(names)]
+      .filter(name => typeof name === 'string' && name.trim().length > 0 && name !== TOOL_FILTER_RESERVED_TOOL)
+      .map(name => name.trim())
+      .sort()
+    setDraft(current => current === null ? current : { ...current, toolFilter: { deny } })
+  }
+
+  const toggleDeniedTool = (name, allowed) => {
+    if (name === TOOL_FILTER_RESERVED_TOOL) return
+    const deny = new Set(deniedToolSet)
+    if (allowed) deny.delete(name)
+    else deny.add(name)
+    setDeniedTools([...deny])
+  }
+
+  const addManualDeniedTool = () => {
+    const name = manualDenied.trim()
+    if (name.length === 0) return
+    if (name.length > 256) {
+      setError('工具名不能超过 256 个字符')
+      return
+    }
+    if (name === TOOL_FILTER_RESERVED_TOOL) {
+      setError('run_code 是 PTC 程序入口，不能写进工具屏蔽列表')
+      return
+    }
+    setError(null)
+    setDeniedTools([...deniedToolSet, name])
+    setManualDenied('')
   }
 
   const toggleSkill = (name, allowed) => {
@@ -922,7 +1369,8 @@ function PresetConsoleSection() {
       setDraft(current => current === null ? current : { ...current, plugins: parsed })
     }
     plugins = normalizeGroups(plugins, env)
-    setDraft(current => current === null ? current : { ...current, plugins })
+    const toolFilter = safeToolFilter(draft.toolFilter)
+    setDraft(current => current === null ? current : { ...current, plugins, toolFilter })
     const id = draft.id.trim()
     const name = draft.name.trim()
     const description = draft.description.trim()
@@ -959,6 +1407,7 @@ function PresetConsoleSection() {
             description,
             order,
             base: draft.base,
+            toolFilter,
             plugins,
           },
         },
@@ -975,6 +1424,7 @@ function PresetConsoleSection() {
       setToolNote(null)
       setNotice('已保存。新会话会使用新版本；已经开始的会话保持原组合。可在「Agent 预设」页把它设为默认。')
       void loadInventory(true)
+      void loadToolDetail(id)
       try {
         await refreshState()
       } catch (caught) {
@@ -1014,6 +1464,11 @@ function PresetConsoleSection() {
       setSkills({ status: 'idle', items: [], error: null })
       setSkillFilter('')
       setManualSkill('')
+      toolSeq.current += 1
+      setToolDetail({ status: 'idle', id: '', items: [], note: '', error: null })
+      setToolQuery('')
+      setManualDenied('')
+      setConfigEditorKey(null)
     } catch (caught) {
       setError(messageOf(caught))
     } finally {
@@ -1044,6 +1499,14 @@ function PresetConsoleSection() {
   const catalogLeavesCount = inventory?.catalog?.counts?.leaves ?? 0
   const catalogPresentCount = currentLeaves.filter(leaf => catalogIndex.has(leaf.key)).length
   const catalogWarnings = inventory?.catalog?.warnings ?? []
+  const deniedTools = [...deniedToolSet].sort()
+  const visibleToolItems = (toolDetail.items ?? []).filter(tool => {
+    const query = toolQuery.trim().toLowerCase()
+    if (query.length === 0) return true
+    return tool.name.toLowerCase().includes(query)
+      || (tool.description ?? '').toLowerCase().includes(query)
+      || (HOST_TOOL_LABELS[tool.name] ?? '').toLowerCase().includes(query)
+  })
 
   if (loading && state === null) {
     return <div className="ps-root"><p className="ps-loading">正在读取预设…</p></div>
@@ -1063,9 +1526,9 @@ function PresetConsoleSection() {
       <header className="ps-header">
         <h2 className="ps-title">手动创建预设</h2>
         <p className="ps-intro">
-          以现有预设为模板，手工修改系统提示词、开关工具与插件、屏蔽技能。全量目录会列出所有预设的插件行以及宿主层的 link 插件和常驻工具（例如 forget）。保存后，新会话可在「Agent 预设」页选用或设为默认。
+          以现有预设为模板，手工修改系统提示词、开关插件行、调整每个插件的参数、按工具名逐个屏蔽模型工具、屏蔽技能。全量目录会列出所有预设的插件行以及宿主层的 link 插件和常驻工具（例如 forget）。保存后，新会话可在「Agent 预设」页选用或设为默认。
         </p>
-        <p className="ps-note">预设是一个插件行列表；宿主层的插件和工具由 profile 或运行时统一提供，不随预设变化。这里保留完整 JSON 编辑。</p>
+        <p className="ps-note">预设是一个插件行列表；宿主插件由 profile 统一加载，不能按预设卸载，但宿主工具可以在预设里按名称隐藏。这里保留完整 JSON 编辑，并额外提供插件行配置与逐工具屏蔽。</p>
       </header>
 
       {state?.fileErrors?.length > 0
@@ -1314,7 +1777,7 @@ function PresetConsoleSection() {
                   <div className="ps-panel">
                     <div className="ps-section-head">
                       <h3 className="ps-section-title">工具与插件（全量目录）</h3>
-                      <p className="ps-section-desc">下面列出从所有预设合并出的全部插件行。当前预设没有的条目也会显示为未勾选；勾选后会加入当前预设，必要时连同其分组一起加入。一个插件行可能注册多个模型工具，它们一起开关。</p>
+                      <p className="ps-section-desc">下面列出从所有预设合并出的全部插件行。当前预设没有的条目也会显示为未勾选；勾选后会加入当前预设，必要时连同其分组一起加入。这里的开关作用于整行插件行；一个插件行可能注册多个模型工具，若只想隐藏其中某几个工具，用下方「逐个工具」的屏蔽列表。每行还可以通过「编辑行配置」调整插件导出的 Config 字段（例如 <code>dsh-tool-jobs</code> 的 <code>allowWait</code>）。</p>
                     </div>
                     {toolNote === null ? null : <Banner tone="warning">{toolNote}</Banner>}
                     {inventory !== null && inventoryError !== null
@@ -1354,6 +1817,11 @@ function PresetConsoleSection() {
                               env={env}
                               onToggle={handleCatalogToggle}
                               saving={saving}
+                              configEditorKey={configEditorKey}
+                              onOpenConfig={openConfigEditor}
+                              onCloseConfig={() => { setConfigEditorKey(null) }}
+                              onConfigChange={handleRowConfigChange}
+                              schemaCache={schemaCache}
                             />
                           </div>
                           {extraLeaves.length > 0
@@ -1368,6 +1836,11 @@ function PresetConsoleSection() {
                                       env={env}
                                       onToggle={handleExtraToggle}
                                       saving={saving}
+                                      configEditorKey={configEditorKey}
+                                      onOpenConfig={openConfigEditor}
+                                      onCloseConfig={() => { setConfigEditorKey(null) }}
+                                      onConfigChange={handleRowConfigChange}
+                                      schemaCache={schemaCache}
                                     />
                                   ))}
                                 </div>
@@ -1380,8 +1853,146 @@ function PresetConsoleSection() {
 
                   <div className="ps-panel">
                     <div className="ps-section-head">
+                      <h3 className="ps-section-title">逐个工具（深度配置）</h3>
+                      <p className="ps-section-desc">
+                        读取 {toolTargetId === 'standard' ? '标准模板' : `预设「${toolTargetId}」`} 中模型可见的工具及其参数。取消勾选只会把这个工具名加入预设的屏蔽列表；插件行仍然加载，但模型看不到这个工具。保存后对新会话生效。
+                      </p>
+                    </div>
+                    <p className="ps-hint">当前列表 {toolDetail.items.length} 个工具，已屏蔽 {deniedTools.length} 个。工具明细反映当前已保存的预设（新预设反映模板）；修改插件行或行配置后，请先保存，再点「刷新工具明细」。独立注册的系统提示段落不会随工具屏蔽一起删除。</p>
+                    {toolDetail.note ? <Banner tone="warning">{toolDetail.note}</Banner> : null}
+                    {toolDetail.status === 'loading' ? <p className="ps-loading">正在读取预设可见工具…</p> : null}
+                    {toolDetail.status === 'error'
+                      ? <Banner tone="warning">读取工具明细失败：{toolDetail.error}。仍可在下方手动输入要屏蔽的工具名。</Banner>
+                      : null}
+                    <div className="ps-skill-tools">
+                      <input
+                        className="ps-input"
+                        value={toolQuery}
+                        onChange={event => { setToolQuery(event.target.value) }}
+                        placeholder="搜索工具名或说明…"
+                      />
+                      <button
+                        type="button"
+                        className="ps-button ps-button-outline ps-button-sm"
+                        onClick={() => { void loadToolDetail(toolTargetId) }}
+                        disabled={toolDetail.status === 'loading'}
+                      >
+                        刷新工具明细
+                      </button>
+                    </div>
+                    {(inventory?.runtimeTools?.length ?? 0) > 0
+                      ? (
+                        <p className="ps-hint">
+                          运行时工具 {inventory.runtimeTools.map(tool => tool.name).join('、')} 由 Agent 创建时注册，不能按预设屏蔽。
+                        </p>
+                      )
+                      : null}
+                    {toolDetail.status === 'ready' && visibleToolItems.length > 0
+                      ? (
+                        <div className="ps-tool-list">
+                          {visibleToolItems.map(tool => {
+                            const denied = deniedToolSet.has(tool.name)
+                            const protectedTool = tool.name === TOOL_FILTER_RESERVED_TOOL
+                            return (
+                              <div key={tool.name} className="ps-tool-row">
+                                <input
+                                  className="ps-checkbox"
+                                  type="checkbox"
+                                  checked={!denied}
+                                  disabled={saving || protectedTool}
+                                  aria-label={`${denied ? '允许' : '屏蔽'} ${tool.name}`}
+                                  onChange={event => { toggleDeniedTool(tool.name, event.target.checked) }}
+                                />
+                                <div className="ps-tree-text">
+                                  <div className="ps-tree-title">
+                                    <span className="ps-tree-label">{HOST_TOOL_LABELS[tool.name] ?? tool.name}</span>
+                                    <span className="ps-badge">{tool.source === 'host' ? '宿主/全局' : '预设作用域'}</span>
+                                    {denied ? <span className="ps-badge ps-badge-warn">已屏蔽</span> : null}
+                                    {protectedTool ? <span className="ps-badge ps-badge-warn">PTC 入口，不可屏蔽</span> : null}
+                                  </div>
+                                  <div className="ps-host-meta"><code>{tool.name}</code></div>
+                                  {tool.description ? <div className="ps-host-desc">{tool.description}</div> : null}
+                                  {tool.parameterRows?.length > 0
+                                    ? (
+                                      <div className="ps-tool-params">
+                                        {tool.parameterRows.map(param => (
+                                          <span key={param.name} className="ps-param-chip" title={param.description ?? ''}>
+                                            <code>{param.name}</code>{param.required ? '*' : ''} · {param.type}
+                                            {param.options ? ` · ${param.options.map(optionLabel).join(' / ')}` : ''}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )
+                                    : <div className="ps-hint">无参数</div>}
+                                  {tool.parameters
+                                    ? (
+                                      <details className="ps-details ps-tool-schema">
+                                        <summary>工具参数 JSON Schema</summary>
+                                        <pre>{JSON.stringify(tool.parameters, null, 2)}</pre>
+                                      </details>
+                                    )
+                                    : null}
+                                  {tool.parametersTruncated ? <p className="ps-hint">参数 schema 过大，未在页面展开。</p> : null}
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )
+                      : null}
+                    {toolDetail.status === 'ready' && toolDetail.items.length > 0 && visibleToolItems.length === 0
+                      ? <p className="ps-note">没有匹配的工具。</p>
+                      : null}
+                    {toolDetail.status === 'ready' && toolDetail.items.length === 0
+                      ? <p className="ps-note">当前作用域没有返回可见工具。</p>
+                      : null}
+                    <div className="ps-skill-add">
+                      <input
+                        className="ps-input"
+                        value={manualDenied}
+                        onChange={event => { setManualDenied(event.target.value) }}
+                        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addManualDeniedTool() } }}
+                        placeholder="手动屏蔽当前列表之外的工具名，例如 mcp__srv__read_tools"
+                        disabled={saving}
+                        spellCheck={false}
+                      />
+                      <button
+                        type="button"
+                        className="ps-button ps-button-outline ps-button-sm"
+                        onClick={addManualDeniedTool}
+                        disabled={saving || manualDenied.trim().length === 0}
+                      >
+                        屏蔽
+                      </button>
+                    </div>
+                    {deniedTools.length > 0
+                      ? (
+                        <div className="ps-denied-tools">
+                          <span className="ps-hint">已屏蔽工具：</span>
+                          {deniedTools.map(name => (
+                            <span key={name} className="ps-denied-chip">
+                              <code>{name}</code>
+                              <button
+                                type="button"
+                                className="ps-chip-remove"
+                                aria-label={`取消屏蔽 ${name}`}
+                                onClick={() => { setDeniedTools(deniedTools.filter(item => item !== name)) }}
+                                disabled={saving}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )
+                      : null}
+                    <p className="ps-hint">保存时，如果屏蔽列表非空，会自动追加一条 <code>preset-console-tool-filter</code> 行；它只对之后新建、使用该预设的 Agent 生效。已经开始的会话不会回写。屏蔽工具不会删除插件独立注册的提示段落。</p>
+                  </div>
+
+                  <div className="ps-panel">
+                    <div className="ps-section-head">
                       <h3 className="ps-section-title">宿主常驻（所有预设共享）</h3>
-                      <p className="ps-section-desc">这些插件和工具来自 profile 的 link/npm 安装或宿主运行时，全局生效，不属于某个预设，不能在这个页面按预设开关。forget（旧版为 compress）、文件认领和公共黑板等就在这里。</p>
+                      <p className="ps-section-desc">这些插件和工具来自 profile 的 link/npm 安装或宿主运行时，全局生效，不属于某个预设，不能在这个页面按预设卸载。宿主工具可以在上方「逐个工具」里按预设屏蔽；cua_run_code 等 Agent 创建时注册的运行时工具不能按预设屏蔽。forget（旧版为 compress）、文件认领和公共黑板等就在这里。</p>
                     </div>
                     {inventory === null
                       ? <p className="ps-loading">正在读取宿主插件与工具…</p>
@@ -1414,12 +2025,12 @@ function PresetConsoleSection() {
                           {((inventory.hostTools?.items?.length ?? 0) + (inventory.runtimeTools?.length ?? 0)) > 0
                             ? (
                               <div className="ps-host-section">
-                                <h4 className="ps-subhead">宿主 / 运行时工具（只读）</h4>
-                                <p className="ps-hint">这些工具由宿主插件或运行时注册，所有预设共享；其中 team_task_* 等可能只在特定模式下出现。forget（旧版为 compress）来自 dsh-context-forgetting（原 dsh-context-decay），文件认领工具来自 dsh-file-claim。</p>
+                                <h4 className="ps-subhead">宿主 / 运行时工具（全局注册）</h4>
+                                <p className="ps-hint">这些工具由宿主插件或运行时注册；宿主工具可在上方「逐个工具」里按预设屏蔽，插件本身仍由 profile 全局加载。其中 team_task_* 等可能只在特定模式下出现。forget（旧版为 compress）来自 dsh-context-forgetting（原 dsh-context-decay），文件认领工具来自 dsh-file-claim。</p>
                                 <div className="ps-host-tools">
                                   {(inventory.hostTools?.items ?? []).map(tool => (
                                     <div key={tool.name} className="ps-host-tool-row">
-                                      <input className="ps-checkbox" type="checkbox" checked disabled onChange={() => {}} aria-label={`${tool.name} 宿主常驻`} />
+                                      <input className="ps-checkbox" type="checkbox" checked disabled onChange={() => {}} aria-label={`${tool.name} 宿主注册`} />
                                       <div className="ps-tree-text">
                                         <div className="ps-tree-title">
                                           <span className="ps-tree-label">{HOST_TOOL_LABELS[tool.name] ?? tool.name}</span>
@@ -1577,7 +2188,7 @@ function PresetConsoleSection() {
                 <div className="ps-panel">
                   <div className="ps-section-head">
                     <h3 className="ps-section-title">插件组合 JSON</h3>
-                    <p className="ps-section-desc">直接编辑完整的 <code>plugins</code> 行列表。支持 <code>{'{"__jsExpr": "..."}'}</code> 形式的条件表达式。应用后会回到可视化编辑器；保存前还可以继续修改。</p>
+                    <p className="ps-section-desc">直接编辑完整的 <code>plugins</code> 行列表。支持 <code>{'{"__jsExpr": "..."}'}</code> 形式的条件表达式。应用后会回到可视化编辑器；保存前还可以继续修改。逐工具屏蔽列表不在这个 JSON 中，保存时会作为独立的 <code>preset-console-tool-filter</code> 行自动生成。</p>
                   </div>
                   {jsonError === null ? null : <Banner tone="error">{jsonError}</Banner>}
                   <textarea

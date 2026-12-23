@@ -1,8 +1,9 @@
 /**
- * Build the host bundle: src/index.js plus the YAML parser into one ESM file.
+ * Build the host bundles: the console entry plus the preset tool-filter entry.
  *
- * 中文：构建宿主端：把 src/index.js 与 YAML 解析器打进一个 ESM 文件，运行时不依赖
- * 插件的 node_modules。构建工具从 DSH checkout 的 tsdown 中取得 Rolldown。
+ * 中文：构建宿主端两个入口：控制台（含 YAML 解析器）与预设逐工具过滤行，
+ * 各自打成独立的 ESM 文件，运行时不依赖插件的 node_modules。构建工具从
+ * DSH checkout 的 tsdown 中取得 Rolldown。
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -38,20 +39,26 @@ const tsdownEntry = harnessRequire.resolve('tsdown')
 const { Rolldown } = await import(pathToFileURL(tsdownEntry).href)
 const manifest = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))
 
-const bundle = await Rolldown.rolldown({
-  input: join(project, 'src', 'index.js'),
-  platform: 'node',
-  external: [/^node:/],
-})
-const generated = await bundle.generate({
-  format: 'esm',
-  exports: 'named',
-  sourcemap: false,
-})
-const chunk = generated.output.find(output => output.type === 'chunk')
-if (chunk === undefined) throw new Error(`build-host: rolldown produced no chunk for ${manifest.name}`)
+const entries = [
+  { name: 'index', file: 'index.js' },
+  { name: 'tool-filter', file: 'tool-filter.js' },
+]
+for (const entry of entries) {
+  const bundle = await Rolldown.rolldown({
+    input: join(project, 'src', entry.file),
+    platform: 'node',
+    external: [/^node:/],
+  })
+  const generated = await bundle.generate({
+    format: 'esm',
+    exports: 'named',
+    sourcemap: false,
+  })
+  const chunk = generated.output.find(output => output.type === 'chunk')
+  if (chunk === undefined) throw new Error(`build-host: rolldown produced no chunk for ${manifest.name}/${entry.name}`)
 
-const target = join(project, 'lib', 'index.js')
-mkdirSync(dirname(target), { recursive: true })
-writeFileSync(target, `${chunk.code.trimEnd()}\n`)
-console.log(`[preset-console] host bundle: ${target} (${Buffer.byteLength(chunk.code)} bytes)`)
+  const target = join(project, 'lib', `${entry.name}.js`)
+  mkdirSync(dirname(target), { recursive: true })
+  writeFileSync(target, `${chunk.code.trimEnd()}\n`)
+  console.log(`[preset-console] host bundle: ${target} (${Buffer.byteLength(chunk.code)} bytes)`)
+}

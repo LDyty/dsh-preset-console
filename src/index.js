@@ -117,6 +117,24 @@ export async function apply(ctx) {
         }), logger),
       },
       {
+        path: `${API_PREFIX}/tools`,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: handle(async (request) => {
+          const id = new URL(request.url).searchParams.get('id') ?? ''
+          return { tools: await presetConsole.tools(id) }
+        }, logger),
+      },
+      {
+        path: `${API_PREFIX}/plugin-schema`,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: handle(async (request) => {
+          const name = new URL(request.url).searchParams.get('name') ?? ''
+          return { schema: await presetConsole.pluginSchema(name) }
+        }, logger),
+      },
+      {
         path: `${API_PREFIX}/save`,
         methods: ['POST'],
         requestBody: 'buffered',

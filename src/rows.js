@@ -5,9 +5,87 @@
  * 工具面板把每个叶子插件行当成一个可控项；分组行只作为结构和 isolate 容器。
  */
 
+/** Reserved preset row id generated for per-preset tool filtering. */
+export const TOOL_FILTER_ROW_ID = 'preset-console-tool-filter'
+/** Reserved plugin module generated for per-preset tool filtering. */
+export const TOOL_FILTER_ROW_NAME = 'dsh-preset-console/tool-filter'
+/** PTC program transport name that tools.restrict() forbids naming. */
+export const TOOL_FILTER_RESERVED_TOOL = 'run_code'
+
 /** Whether a value is a plain object. */
 export function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Whether a row is the generated tool-filter row, not a user catalog entry. */
+export function isReservedRow(row) {
+  return isRecord(row)
+    && ((typeof row.id === 'string' && row.id === TOOL_FILTER_ROW_ID)
+      || (typeof row.name === 'string' && row.name === TOOL_FILTER_ROW_NAME))
+}
+
+/**
+ * Normalize a preset's per-tool deny list. Empty values mean no filter.
+ * `run_code` is dropped because DSH rejects it as a restriction target.
+ * @param {unknown} value Candidate `{ deny: string[] }` value.
+ * @returns {{deny: string[]}} Normalized, sorted, unique deny list.
+ */
+export function normalizeToolFilter(value) {
+  if (value === undefined || value === null) return { deny: [] }
+  if (!isRecord(value)) throw new Error('工具屏蔽配置必须是对象')
+  if (value.deny === undefined || value.deny === null) return { deny: [] }
+  if (!Array.isArray(value.deny)) throw new Error('工具屏蔽列表必须是数组')
+  const deny = []
+  for (const item of value.deny) {
+    if (typeof item !== 'string' || item.trim().length === 0) {
+      throw new Error('工具屏蔽列表只能包含非空字符串')
+    }
+    const name = item.trim()
+    if (name.length > 256) throw new Error('工具名不能超过 256 个字符')
+    if (name === TOOL_FILTER_RESERVED_TOOL) continue
+    deny.push(name)
+  }
+  return { deny: [...new Set(deny)].sort() }
+}
+
+/**
+ * Remove reserved tool-filter rows from a plugin list at every depth.
+ * @param {unknown} rows Candidate rows.
+ * @returns {unknown[]} Detached copy without generated rows.
+ */
+export function stripReservedRows(rows) {
+  if (!Array.isArray(rows)) return []
+  const next = []
+  for (const row of rows) {
+    if (!isRecord(row) || isReservedRow(row)) continue
+    const copy = cloneValue(row)
+    if (copy.group === true && Array.isArray(copy.config)) copy.config = stripReservedRows(copy.config)
+    next.push(copy)
+  }
+  return next
+}
+
+/**
+ * Build the plugins list for registration, appending the reserved filter row
+ * when the preset denies at least one tool.
+ * @param {unknown} rows User plugin rows.
+ * @param {unknown} toolFilter Candidate tool filter.
+ * @param {string} presetId Preset identity, used by the filter row at runtime.
+ * @returns {unknown[]} Detached registration rows.
+ */
+export function withToolFilterRow(rows, toolFilter, presetId) {
+  const next = stripReservedRows(rows)
+  const { deny } = normalizeToolFilter(toolFilter)
+  if (deny.length === 0) return next
+  next.push({
+    id: TOOL_FILTER_ROW_ID,
+    name: TOOL_FILTER_ROW_NAME,
+    config: {
+      ...(typeof presetId === 'string' && presetId.length > 0 ? { presetId } : {}),
+      deny,
+    },
+  })
+  return next
 }
 
 /** Whether a value is a serialized Loader `!!js` expression. */

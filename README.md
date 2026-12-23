@@ -1,6 +1,6 @@
 # dsh-preset-console
 
-面向 DeepSeek Harness 的手动预设控制台：在「设置 → 手动创建预设」里从所有预设合并出的**全量工具目录**中选择工具/插件，直接改系统提示词、屏蔽技能，并保存成自己的预设。预设目录之外，宿主层 link 插件、`forget`（旧版为 `compress`）等常驻工具以及宿主固定身份句也会在页面中列出。
+面向 DeepSeek Harness 的手动预设控制台：在「设置 → 手动创建预设」里从所有预设合并出的**全量工具目录**中选择工具/插件，直接改系统提示词、调整插件行参数、按工具名逐个屏蔽模型工具、屏蔽技能，并保存成自己的预设。预设目录之外，宿主层 link 插件、`forget`（旧版为 `compress`）等常驻工具以及宿主固定身份句也会在页面中列出。
 
 > 名称说明：本插件原名 `dsh-preset-studio`。为避免与插件市场已有项目重名，首次发布改用 `dsh-preset-console`，API 与用户数据目录同步改名。旧版数据目录 `<DSH_HOME>/preset-studio` 不再读取；需要保留旧数据时，请复制到 `<DSH_HOME>/preset-console`。
 >
@@ -13,11 +13,13 @@
 - **全量工具/插件目录**：合并所有已注册预设（标准、PTC、对话、最小、创造及自定义预设）的插件行。当前预设没有的条目也会显示为**未勾选**；勾选一个缺失条目会把它加入当前预设，缺失分组会连同组内服务一起加入。目录上显示当前预设已包含的数量。
 - **互斥变体处理**：标准终端与持久终端注册同名 `bash`/`pwsh`；原生工具根与 PTC 工具根互斥。勾选其中一项会自动停用另一项，并在工具面板提示。
 - **全量基础模板**：新建预设时默认模板是「全量基础」。它由所有预设的兼容工具合并而成：含标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等；不包含互斥的原生/PTC 工具根和持久终端变体。检测到 `dsh-context-forgetting`（原 `dsh-context-decay`）时，官方自动压缩组不加入，保持上下文遗忘插件为唯一自动压缩者。
-- **宿主常驻面板**：显示 profile 通过 `link:`/npm 安装的宿主插件（如 `dsh-call-session`、`dsh-context-forgetting`、`dsh-file-claim`、`dsh-persona-switcher`、`dsh-save-money`、`dsh-context`），以及宿主工具（`forget`、旧版 `compress`、`claim_*`、`pending_*`、`board_*`、`session_*` 等）和运行时工具（如 CUA 的 `cua_run_code`）。这些不属于单个预设，所有预设共享。
+- **插件行配置**：每个已包含的插件行都有「编辑行配置」，宿主会读取插件导出的 `Config` schema，按布尔、数字、字符串、枚举字段生成控件；嵌套对象展开为点路径，数组和复杂对象仍可在 JSON 源码里编辑。例如 `dsh-tool-jobs` 的 `allowWait`、`waitTimeoutMs`、`completionDelivery` 都可以直接改，而不必手写 JSON。
+- **逐工具明细与屏蔽**：读取当前模板/已保存预设作用域内模型可见的工具，显示工具名、说明、来源（宿主/预设）、参数摘要和完整 JSON Schema。取消勾选会把工具名写入预设的 `toolFilter.deny`；保存时自动追加一条 `preset-console-tool-filter` 行，在 Agent 创建时通过 `tools.restrict({ deny })` 从模型工具表里隐藏这些工具。也可以手动输入列表之外的工具名；`run_code` 是 PTC 程序入口，不能屏蔽。
+- **宿主常驻面板**：显示 profile 通过 `link:`/npm 安装的宿主插件（如 `dsh-call-session`、`dsh-context-forgetting`、`dsh-file-claim`、`dsh-persona-switcher`、`dsh-save-money`、`dsh-context`），以及宿主工具（`forget`、旧版 `compress`、`claim_*`、`pending_*`、`board_*`、`session_*` 等）和运行时工具（如 CUA 的 `cua_run_code`）。宿主插件本身不能按预设卸载，但宿主工具可以在「逐个工具」里按预设隐藏；`cua_run_code` 等 Agent 创建时注册的运行时工具目前不能按预设屏蔽。
 - **宿主级系统提示**：显示宿主 system-prompt 的实际段落，包括固定身份句 `You are an AI agent powered by DeepSeek Harness.`（`harness:identity`）；它不属于预设 persona 行，页面里只读显示。
 - **系统提示词**：直接编辑预设 persona 前缀，支持 `{{model}}` 占位符。若模板缺少 persona 行，填写内容后会自动添加。其他系统提示段落通过宿主级只读面板查看。
 - **技能屏蔽**：列出当前模板作用域内可调用的技能，可逐个允许/屏蔽，也可手动输入技能名。技能名写入所有 `tool-skill` 行的 `excludedSkills`。
-- **JSON 源码编辑**：显示并编辑完整的 `plugins` 行列表，支持保留 `{"__jsExpr": "..."}` 条件表达式；可做比可视化控件更深层的修改。
+- **JSON 源码编辑**：显示并编辑完整的 `plugins` 行列表，支持保留 `{"__jsExpr": "..."}` 条件表达式；可做比可视化控件更深层的修改。逐工具屏蔽列表独立保存在预设的 `toolFilter` 中，不在这个 JSON 里；保存时自动生成筛选行。
 - **编辑与删除**：保存后自动出现在原「Agent 预设」页；已保存的自定义预设可再次打开修改。当前新会话默认预设不能删除，需要先在「Agent 预设」页切换默认。
 
 ## 安装
@@ -52,13 +54,15 @@
 
 ## 数据与行为
 
-- 用户预设存放在 `<DSH_HOME>/preset-console/presets.json`，随 HOME 一起保存和迁移；不写入应用源码或 Git。建议将它与 HOME 一起备份。
-- 保存时，宿主会通过 `agentPresets.register()` 注册新版本。**新会话**会使用新版本；已经存在、尤其已经记录 `agentPreset` 的会话继续使用原组合。修改不会回写旧会话的系统提示。
+- 用户预设存放在 `<DSH_HOME>/preset-console/presets.json`，随 HOME 一起保存和迁移；不写入应用源码或 Git。建议将它与 HOME 一起备份。每条预设包含显示信息、`base`、`plugins` 和独立的 `toolFilter: { deny: [] }`。
+- 保存时，宿主会通过 `agentPresets.register()` 注册新版本。**新会话**会使用新版本；已经存在、尤其已经记录 `agentPreset` 的会话继续使用原组合。修改不会回写旧会话的系统提示或工具表。
+- 逐工具屏蔽在注册时变成一条保留行 `preset-console-tool-filter`（模块 `dsh-preset-console/tool-filter`），它不显示在目录里，也不会写进用户看到的 `plugins` JSON；插件行配置修改则直接改对应 `config`。
+- 工具明细接口读取的是**预设作用域**下的工具表，因此能反映插件行配置（例如 `dsh-tool-jobs` 的 `allowWait: false` 会让 `job_output` 的参数表少掉 `wait`/`timeout_ms`）。逐工具屏蔽作用在 Agent 作用域，所以工具仍会出现在预设作用域列表里，只是保存后对之后创建的 Agent 隐藏。
 - 创建时是**快照复制**，不是动态继承：改模板预设不会改变已创建的副本。要跟随模板变化，请新建一个副本。
 - 如果数据文件是无效 JSON 或有非法条目，页面会显示错误并禁止写入；请先修复/备份该文件。
 - 技能清单读取当前预设作用域可见的技能，因此可能缺少仅在某工作目录出现的项目技能；可以手动输入技能名，或通过 JSON 源码管理 `excludedSkills`。
 - 「全量基础」是创建时生成的快照，不是动态继承；保存后与其他预设互不影响。它会根据当前 profile 是否提供 `modelMessageDecoration`（`dsh-context-forgetting`，旧名 `dsh-context-decay`）决定是否省略官方自动压缩组。
-- 宿主工具清单来自宿主工具注册表；部分工具（例如 `team_task_*`）可能只在特定模式出现，CUA 的 `cua_run_code` 是按 Agent 创建时注册的运行时工具，页面会单列。它们都不能在单个预设里关闭。
+- 宿主工具清单来自宿主工具注册表；部分工具（例如 `team_task_*`）可能只在特定模式出现，CUA 的 `cua_run_code` 是按 Agent 创建时注册的运行时工具，页面会单列。宿主工具可以在「逐个工具」里按预设屏蔽；`cua_run_code` 等运行时工具不能按预设屏蔽。
 
 ## 安全注意
 
@@ -70,7 +74,7 @@
 
 ```powershell
 npm install          # 需要 yaml（仅用于构建/测试）
-npm run build        # lib/index.js + lib/client.js
+npm run build        # lib/index.js + lib/client.js + lib/tool-filter.js
 npm test
 npm run check
 ```
@@ -79,9 +83,11 @@ npm run check
 
 ## 已知限制
 
-- 可视化页只覆盖常用项：名称/说明/排序、persona 前缀、插件行启用状态、`tool-skill` 的 `excludedSkills`。权限、模型、命令参数和其他系统提示段落需要在 JSON 源码或 profile 层调整。
-- 一个插件行可能注册多个模型工具；当前开关作用于整行。需要更细粒度时，请用 JSON 源码或独立插件实现。
-- 宿主层工具、宿主 link 插件和宿主级系统提示是全局的，页面只读显示；不能在单个预设里勾选或关闭。要关闭它们，需要在 profile 层禁用对应插件。
+- 可视化页覆盖名称/说明/排序、persona 前缀、插件行启用状态、插件行 `Config` 的常用标量字段、`tool-skill` 的 `excludedSkills` 以及逐工具屏蔽。权限、模型、命令参数、数组/复杂配置和其他系统提示段落仍需要在 JSON 源码或 profile 层调整。
+- 插件行开关作用于整行；逐工具屏蔽只是从模型工具表中隐藏工具，不会卸载插件，也不会删除插件独立注册的系统提示段落（例如 `dsh-tool-jobs` 的后台任务指引）。要彻底移除插件行为，仍需停用对应插件行。
+- 逐工具屏蔽在 Agent 创建时应用，并由 `tools.restrict` 写入 Agent 作用域；`cua_run_code` 等 Agent 创建时注册的运行时工具（在 Agent 自身作用域内注册）不受 `restrict` 影响，不能按预设屏蔽。PTC 工具根下模型直接看到的是 `run_code`，其余工具可用手动工具名屏蔽，但它们不会出现在工具明细列表里。
+- 工具明细是当前**已保存**预设或模板的快照；在页面上改了插件行或行配置但尚未保存时，明细可能还是旧的，保存后点「刷新工具明细」即可。宿主工具按预设屏蔽只隐藏模型工具，不卸载宿主插件。
+- 逐工具屏蔽绑定到 Agent 创建时的预设 revision。正常切换预设时，旧 revision 的限制会随插件卸载释放，或由 `agent-preset/selected` 事件移除；极少数旧 revision 仍被其他会话保留时，同一预设 ID 的新旧 revision 可能短时同时叠加屏蔽列表。遇到异常时新建会话即可获得当前版本的准确限制。
 - 互斥变体会自动处理或从「全量基础」中排除：原生/PTC 工具根不能共存，标准终端与持久终端会注册同名工具；官方自动压缩组在检测到上下文遗忘插件（`dsh-context-forgetting`）时不会加入全量基础模板，但其条目仍在全量目录中，可手动勾选。
 - 默认预设的切换仍由原「Agent 预设」页负责；删除当前默认预设会被拒绝。
 - 当前没有为同一个预设 ID 保留历史版本的 UI；注册表会为已经开始的会话保留旧 revision，但不会把旧版本列出来供回滚。

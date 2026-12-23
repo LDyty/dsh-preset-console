@@ -1,8 +1,8 @@
 {
   "name": "dsh-preset-console",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "DSH 手动预设控制台：在设置页以现有预设为模板，手动创建、编辑和管理 Agent 预设。",
+  "description": "DSH 手动预设控制台：在设置页以现有预设为模板，手动创建、编辑和管理 Agent 预设，支持插件行配置与逐工具屏蔽。",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/LDyty/dsh-preset-console.git"
@@ -19,6 +19,9 @@
     },
     "./client": {
       "default": "./lib/client.js"
+    },
+    "./tool-filter": {
+      "default": "./lib/tool-filter.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
@@ -47,7 +50,7 @@
     "build": "node scripts/build.mjs && node scripts/build-client.mjs",
     "build:host": "node scripts/build.mjs",
     "build:client": "node scripts/build-client.mjs",
-    "check": "node --check lib/index.js && node --check lib/client.js",
+    "check": "node --check lib/index.js && node --check lib/client.js && node --check lib/tool-filter.js",
     "test": "node --test \"tests/*.test.mjs\""
   },
   "devDependencies": {

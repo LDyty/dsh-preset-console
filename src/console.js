@@ -15,7 +15,8 @@ import {
   parseEntryListYaml, stableStringify, validateSpec,
 } from './spec.js'
 import { buildCatalog, countCatalog } from './catalog.js'
-import { fullRowFromCatalog, isRecord } from './rows.js'
+import { fullRowFromCatalog, isRecord, withToolFilterRow } from './rows.js'
+import { describeConfigFields, summarizeToolParameters } from './descriptors.js'
 
 const STORE_VERSION = 1
 const MAX_FILE_BYTES = 8 * 1024 * 1024
@@ -83,6 +84,8 @@ export class PresetConsole {
     this.registrationErrors = new Map()
     /** id -> { dispose, key } for presets this instance currently registered. */
     this.registered = new Map()
+    /** module name -> Promise of config field descriptors. */
+    this.schemaCache = new Map()
     this.closed = false
     this.queue = Promise.resolve()
     this.initPromise = undefined
@@ -180,7 +183,7 @@ export class PresetConsole {
       name: spec.name,
       ...(spec.description.length > 0 ? { description: spec.description } : {}),
       order: spec.order,
-      plugins: structuredClone(spec.plugins),
+      plugins: withToolFilterRow(spec.plugins, spec.toolFilter, spec.id),
     }
     const dispose = await this.ctx.agentPresets.register(definition)
     this.registered.set(spec.id, { dispose, key: stableStringify(spec) })
@@ -266,6 +269,7 @@ export class PresetConsole {
       id: presetId,
       ...(document.name === undefined ? {} : { name: document.name }),
       ...(document.description === undefined ? {} : { description: document.description }),
+      toolFilter: { deny: [] },
       plugins,
     }
   }
@@ -298,7 +302,131 @@ export class PresetConsole {
       description: hasMessageDecoration
         ? '全量基础：合并当前所有预设的兼容工具与插件（含标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等）；不包含互斥的原生/PTC 工具根和持久终端变体。检测到 dsh-context-forgetting（原 dsh-context-decay），官方自动压缩组不加入，保持上下文遗忘插件为唯一自动压缩者。宿主 link 插件与 forget 等由宿主层始终生效。'
         : '全量基础：合并当前所有预设的兼容工具与插件（含标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等）；不包含互斥的原生/PTC 工具根和持久终端变体。宿主 link 插件与 forget 等由宿主层始终生效。',
+      toolFilter: { deny: [] },
       plugins,
+    }
+  }
+
+  /**
+   * List the model-visible tools of one preset or the virtual full template.
+   * @param {string} id Preset id, or `__full__` for the standard scope sample.
+   * @returns {Promise<{id:string|null, scopeId:string|null, items:unknown[], note:string}>} Tool details.
+   */
+  async tools(id) {
+    await this.init()
+    await this.queue
+    const requested = typeof id === 'string' ? id.trim() : ''
+    const target = requested === FULL_TEMPLATE_ID ? 'standard' : requested.length > 0 ? requested : undefined
+    const tools = this.ctx.get('tools')
+    if (tools === undefined || typeof tools.getAll !== 'function') {
+      throw new PresetConsoleError(503, '宿主没有 tools 服务，无法读取工具明细')
+    }
+    let lease
+    try {
+      lease = await this.ctx.agentPresets.acquireScope(target)
+    } catch (error) {
+      const mapped = target === undefined ? error : notFound(error, target)
+      if (mapped instanceof PresetConsoleError) throw mapped
+      if (typeof error === 'object' && error !== null && error.code === 'agent-preset/no-default') {
+        throw new PresetConsoleError(400, '当前没有默认预设，无法读取工具明细')
+      }
+      if (typeof error === 'object' && error !== null && error.code === 'agent-preset/invalid') {
+        throw new PresetConsoleError(422, `预设当前无法加载：${messageOf(error)}`)
+      }
+      throw error
+    }
+    try {
+      let definitions
+      try {
+        definitions = tools.getAll(lease.key)
+      } catch (error) {
+        throw new PresetConsoleError(422, `读取预设工具失败：${messageOf(error)}`)
+      }
+      let hostNames = new Set()
+      try {
+        hostNames = new Set(tools.getAll().map(tool => tool?.name).filter(name => typeof name === 'string'))
+      } catch {
+        // Some roots publish only their transport entry; tool provenance is advisory in that case.
+      }
+      const seen = new Set()
+      const items = []
+      for (const tool of definitions) {
+        if (!isRecord(tool) || typeof tool.name !== 'string' || tool.name.length === 0 || seen.has(tool.name)) continue
+        seen.add(tool.name)
+        let parameters = null
+        let serialized = ''
+        try {
+          const value = JSON.parse(JSON.stringify(tool.parameters ?? null))
+          serialized = value === null ? '' : JSON.stringify(value)
+          if (value !== null && serialized.length <= 20000) parameters = value
+        } catch {
+          // A definition with non-JSON schema metadata still contributes its name and description.
+        }
+        items.push({
+          name: tool.name,
+          description: typeof tool.description === 'string' ? tool.description : '',
+          source: hostNames.has(tool.name) ? 'host' : 'preset',
+          parameterRows: summarizeToolParameters(parameters),
+          parameters,
+          parametersTruncated: parameters === null && serialized.length > 20000,
+        })
+      }
+      items.sort((left, right) => left.name.localeCompare(right.name))
+      const note = items.length === 1 && items[0].name === 'run_code'
+        ? '该预设使用 PTC 工具根，模型直接看到的是 run_code；程序内可调用的工具仍可用下方的手动名称屏蔽。'
+        : ''
+      return { id: requested || null, scopeId: target ?? null, items, note }
+    } finally {
+      await lease[Symbol.asyncDispose]?.()
+    }
+  }
+
+  /**
+   * Read one plugin module's declared Config schema as editable field metadata.
+   * @param {string} name Plugin module specifier from a preset row.
+   * @returns {Promise<{name:string, status:string, fields:unknown[], error?:string}>} Descriptor.
+   */
+  pluginSchema(name) {
+    if (typeof name !== 'string' || name.trim().length === 0) {
+      return Promise.reject(new PresetConsoleError(400, '缺少插件模块名'))
+    }
+    const moduleName = name.trim()
+    if (moduleName.length > 300) return Promise.reject(new PresetConsoleError(400, '插件模块名过长'))
+    const cached = this.schemaCache.get(moduleName)
+    if (cached !== undefined) return cached
+    const pending = this.readPluginSchema(moduleName)
+    this.schemaCache.set(moduleName, pending)
+    return pending
+  }
+
+  async readPluginSchema(moduleName) {
+    if (moduleName.startsWith('cordis:')) return { name: moduleName, status: 'builtin', fields: [] }
+    const loader = (typeof this.ctx.get === 'function' ? this.ctx.get('loader') : undefined) ?? this.ctx.loader
+    if (loader === undefined || typeof loader.import !== 'function') {
+      return { name: moduleName, status: 'unavailable', fields: [], error: '当前宿主没有 Loader，无法读取插件配置定义' }
+    }
+    let namespace
+    try {
+      namespace = await loader.import(moduleName)
+    } catch (error) {
+      return { name: moduleName, status: 'error', fields: [], error: `无法载入插件模块：${messageOf(error)}` }
+    }
+    let plugin = namespace
+    try {
+      if (typeof loader.unwrapExports === 'function') plugin = loader.unwrapExports(namespace)
+    } catch {
+      // Fall back to the raw namespace when the loader cannot unwrap it.
+    }
+    const schema = plugin !== null && (typeof plugin === 'object' || typeof plugin === 'function')
+      ? plugin.Config
+      : namespace?.Config
+    if (schema === undefined || schema === null) return { name: moduleName, status: 'absent', fields: [] }
+    try {
+      const described = describeConfigFields(schema)
+      if (!described.supported) return { name: moduleName, status: 'unsupported', fields: [] }
+      return { name: moduleName, status: 'ready', fields: described.fields }
+    } catch (error) {
+      return { name: moduleName, status: 'error', fields: [], error: messageOf(error) }
     }
   }
 

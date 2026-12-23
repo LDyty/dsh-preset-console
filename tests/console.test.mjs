@@ -39,12 +39,54 @@ async function fixture(t) {
       ]
     },
   }
+  const presetTools = [
+    {
+      name: 'compress',
+      description: 'Compress history',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    },
+    {
+      name: 'job_output',
+      description: 'Read job output',
+      parameters: {
+        type: 'object',
+        properties: {
+          job_id: { type: 'string', description: 'Job id' },
+          wait: { type: 'boolean', description: 'Wait for completion' },
+        },
+        required: ['job_id'],
+        additionalProperties: false,
+      },
+    },
+  ]
   const hostTools = {
-    getAll() {
+    getAll(scope) {
+      if (scope !== undefined) return presetTools
       return [
         { name: 'compress', description: 'Compress history' },
         { name: 'claim_files', description: 'Claim files' },
       ]
+    },
+  }
+  const loader = {
+    async import(name) {
+      if (name === '@deepseek-ai/dsh-tool-web') {
+        return {
+          Config: {
+            type: 'object',
+            dict: {
+              fetch: { type: 'boolean', meta: { default: true } },
+              searchTimeoutMs: { type: 'number', meta: { min: 1000, default: 60000 } },
+              mode: { type: 'union', list: [{ type: 'const', value: 'fast' }, { type: 'const', value: 'full' }], meta: { default: 'fast' } },
+            },
+          },
+        }
+      }
+      if (name === '@deepseek-ai/dsh-no-config') return {}
+      throw new Error(`module not found: ${name}`)
+    },
+    unwrapExports(namespace) {
+      return namespace?.default ?? namespace
     },
   }
   const systemPrompt = {
@@ -63,6 +105,7 @@ async function fixture(t) {
       if (name === 'profileContext') return { home }
       if (name === 'skills') return skills
       if (name === 'tools') return hostTools
+      if (name === 'loader') return loader
       if (name === 'systemPrompt') return systemPrompt
       return undefined
     },
@@ -229,4 +272,66 @@ test('dispose removes every registered preset once', async (t) => {
   await presetConsole.dispose()
   assert.deepEqual(f.disposeCalls, ['mine'])
   assert.equal(f.roster.has('mine'), false)
+})
+
+test('a tool filter is stored on the spec and generates one reserved row', async (t) => {
+  const f = await fixture(t)
+  const presetConsole = new PresetConsole(f.ctx)
+  await presetConsole.init()
+  const saved = await presetConsole.addOrUpdate(spec('mine', {
+    toolFilter: { deny: ['job_output', 'run_code', 'job_output', '  read  '] },
+    plugins: [
+      { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web' },
+      { id: 'preset-console-tool-filter', name: 'dsh-preset-console/tool-filter', config: { deny: ['old'] } },
+    ],
+  }), true)
+  assert.deepEqual(saved.toolFilter, { deny: ['job_output', 'read'] })
+  assert.equal(saved.plugins.length, 1)
+  const last = f.registered[0].plugins.at(-1)
+  assert.deepEqual(last, {
+    id: 'preset-console-tool-filter',
+    name: 'dsh-preset-console/tool-filter',
+    config: { presetId: 'mine', deny: ['job_output', 'read'] },
+  })
+  const state = await presetConsole.state()
+  assert.deepEqual(state.presets[0].toolFilter, { deny: ['job_output', 'read'] })
+
+  await presetConsole.addOrUpdate(spec('mine', { toolFilter: { deny: [] } }), false)
+  assert.equal(f.registered[1].plugins.some(row => row.name === 'dsh-preset-console/tool-filter'), false)
+})
+
+test('tools() lists preset-visible tools with provenance and parameter rows', async (t) => {
+  const f = await fixture(t)
+  const presetConsole = new PresetConsole(f.ctx)
+  await presetConsole.init()
+  const before = f.scopeDisposed
+  const result = await presetConsole.tools('standard')
+  assert.equal(result.id, 'standard')
+  assert.deepEqual(result.items.map(item => item.name), ['compress', 'job_output'])
+  assert.equal(result.items.find(item => item.name === 'compress').source, 'host')
+  const job = result.items.find(item => item.name === 'job_output')
+  assert.equal(job.source, 'preset')
+  assert.deepEqual(job.parameterRows.map(row => row.name), ['job_id', 'wait'])
+  assert.equal(job.parameterRows[0].required, true)
+  assert.equal(job.parameterRows[1].required, undefined)
+  assert.equal(f.scopeDisposed, before + 1)
+  const full = await presetConsole.tools('__full__')
+  assert.equal(full.scopeId, 'standard')
+  await assert.rejects(() => presetConsole.tools('missing'), error => error instanceof PresetConsoleError && error.status === 404)
+})
+
+test('pluginSchema() reads Config fields without running validators', async (t) => {
+  const f = await fixture(t)
+  const presetConsole = new PresetConsole(f.ctx)
+  const schema = await presetConsole.pluginSchema('@deepseek-ai/dsh-tool-web')
+  assert.equal(schema.status, 'ready')
+  assert.deepEqual(schema.fields.map(field => field.name), ['fetch', 'searchTimeoutMs', 'mode'])
+  assert.deepEqual(schema.fields[0], { path: ['fetch'], name: 'fetch', type: 'boolean', default: true })
+  assert.equal(schema.fields[1].min, 1000)
+  assert.deepEqual(schema.fields[2].options, ['fast', 'full'])
+  assert.equal(schema.fields[2].type, 'enum')
+  assert.equal((await presetConsole.pluginSchema('@deepseek-ai/dsh-no-config')).status, 'absent')
+  assert.equal((await presetConsole.pluginSchema('cordis:group')).status, 'builtin')
+  assert.equal((await presetConsole.pluginSchema('missing-module')).status, 'error')
+  assert.equal((await presetConsole.pluginSchema(schema.name)).status, 'ready')
 })

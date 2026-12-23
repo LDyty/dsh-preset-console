@@ -6,6 +6,7 @@
  */
 
 import { parseDocument } from 'yaml'
+import { normalizeToolFilter, stripReservedRows } from './rows.js'
 
 /** Preset ids are used in session logs and URLs; keep them a safe ASCII slug. */
 export const PRESET_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/
@@ -96,7 +97,21 @@ export function validateSpec(spec) {
   const rawOrder = spec.order === undefined || spec.order === null || spec.order === '' ? 100 : Number(spec.order)
   if (!Number.isFinite(rawOrder)) throw new Error('排序必须是数字')
   validatePluginRows(spec.plugins)
-  return { id, name, description, order: rawOrder, base, plugins: cloneJson(spec.plugins) }
+  let toolFilter
+  try {
+    toolFilter = normalizeToolFilter(spec.toolFilter)
+  } catch (error) {
+    throw new Error(`工具屏蔽配置无效：${error instanceof Error ? error.message : String(error)}`)
+  }
+  return {
+    id,
+    name,
+    description,
+    order: rawOrder,
+    base,
+    toolFilter,
+    plugins: stripReservedRows(cloneJson(spec.plugins)),
+  }
 }
 
 /** Stable JSON rendering used to compare presets independent of object key insertion order. */
