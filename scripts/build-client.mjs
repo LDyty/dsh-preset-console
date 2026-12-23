@@ -30,7 +30,7 @@ const harness = candidates.find(value => {
   }
 })
 if (harness === undefined) {
-  console.error('[preset-studio] client build needs a DSH checkout with tsdown installed; set DSH_HARNESS_ROOT')
+  console.error('[preset-console] client build needs a DSH checkout with tsdown installed; set DSH_HARNESS_ROOT')
   process.exit(1)
 }
 
@@ -60,4 +60,4 @@ const output = `${banner}${intro}${chunk.code}\n${footer}`
 const target = join(project, 'lib', 'client.js')
 mkdirSync(dirname(target), { recursive: true })
 writeFileSync(target, output)
-console.log(`[preset-studio] client bundle: ${target} (${Buffer.byteLength(output)} bytes)`)
+console.log(`[preset-console] client bundle: ${target} (${Buffer.byteLength(output)} bytes)`)

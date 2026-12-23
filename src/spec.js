@@ -1,7 +1,7 @@
 /**
- * Pure helpers for the preset studio.
+ * Pure helpers for the preset console.
  *
- * 中文：预设工作室的纯函数：解析模板 YAML、校验插件列表、读写 persona 与技能屏蔽。
+ * 中文：预设控制台的纯函数：解析模板 YAML、校验插件列表、读写 persona 与技能屏蔽。
  * 这些函数不访问 Cordis 服务，便于单元测试和宿主复用。
  */
 

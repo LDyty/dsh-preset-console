@@ -29,7 +29,7 @@ const harness = candidates.find(value => {
   }
 })
 if (harness === undefined) {
-  console.error('[preset-studio] host build needs a DSH checkout with tsdown installed; set DSH_HARNESS_ROOT')
+  console.error('[preset-console] host build needs a DSH checkout with tsdown installed; set DSH_HARNESS_ROOT')
   process.exit(1)
 }
 
@@ -54,4 +54,4 @@ if (chunk === undefined) throw new Error(`build-host: rolldown produced no chunk
 const target = join(project, 'lib', 'index.js')
 mkdirSync(dirname(target), { recursive: true })
 writeFileSync(target, `${chunk.code.trimEnd()}\n`)
-console.log(`[preset-studio] host bundle: ${target} (${Buffer.byteLength(chunk.code)} bytes)`)
+console.log(`[preset-console] host bundle: ${target} (${Buffer.byteLength(chunk.code)} bytes)`)

@@ -1,9 +1,9 @@
 /**
- * Host-side preset studio: persistence, registration, and the template/skill
+ * Host-side preset console: persistence, registration, and the template/skill
  * reads behind the settings page.
  *
- * 中文：宿主侧预设工作室：持久化、注册，以及设置页所需的模板/技能读取。
- * 用户数据存放在 `<DSH_HOME>/preset-studio/presets.json`；每个用户预设是一个
+ * 中文：宿主侧预设控制台：持久化、注册，以及设置页所需的模板/技能读取。
+ * 用户数据存放在 `<DSH_HOME>/preset-console/presets.json`；每个用户预设是一个
  * 完整的插件行快照，创建时从模板复制，保存时通过 agentPresets.register 生效。
  */
 
@@ -28,14 +28,14 @@ const FULL_TEMPLATE_SKIP = new Set([
 ])
 
 /** Error whose status the HTTP layer can preserve. */
-export class PresetStudioError extends Error {
+export class PresetConsoleError extends Error {
   /**
    * @param {number} status HTTP status.
    * @param {string} message User-facing message.
    */
   constructor(status, message) {
     super(message)
-    this.name = 'PresetStudioError'
+    this.name = 'PresetConsoleError'
     this.status = status
   }
 }
@@ -56,13 +56,13 @@ function enableLiteralDefaults(row) {
 function notFound(error, id) {
   const code = typeof error === 'object' && error !== null ? error.code : undefined
   if (code === 'agent-preset/not-found' || /Unknown agent preset|未知.*预设/u.test(messageOf(error))) {
-    return new PresetStudioError(404, `找不到预设「${id}」`)
+    return new PresetConsoleError(404, `找不到预设「${id}」`)
   }
   return error
 }
 
-/** Create one studio bound to a Cordis context. */
-export class PresetStudio {
+/** Create one preset console bound to a Cordis context. */
+export class PresetConsole {
   /**
    * @param {any} ctx Host Cordis context.
    */
@@ -74,7 +74,7 @@ export class PresetStudio {
         ? process.env.DSH_HOME
         : join(homedir(), '.dsh'))
     /** Absolute path of the JSON store. */
-    this.file = join(home, 'preset-studio', 'presets.json')
+    this.file = join(home, 'preset-console', 'presets.json')
     /** Last loaded normalized specs. */
     this.specs = []
     /** File-level problems that block writes until repaired. */
@@ -202,7 +202,7 @@ export class PresetStudio {
 
   warn(message) {
     const logger = this.ctx.logger
-    if (typeof logger?.warn === 'function') logger.warn(`preset-studio: ${message}`)
+    if (typeof logger?.warn === 'function') logger.warn(`preset-console: ${message}`)
   }
 
   readRoster() {
@@ -248,7 +248,7 @@ export class PresetStudio {
     await this.init()
     await this.queue
     const presetId = typeof id === 'string' ? id.trim() : ''
-    if (presetId.length === 0) throw new PresetStudioError(400, '缺少模板 ID')
+    if (presetId.length === 0) throw new PresetConsoleError(400, '缺少模板 ID')
     if (presetId === FULL_TEMPLATE_ID) return this.buildFullTemplate()
     let document
     try {
@@ -260,7 +260,7 @@ export class PresetStudio {
     try {
       plugins = parseEntryListYaml(document.content)
     } catch (error) {
-      throw new PresetStudioError(422, `模板「${presetId}」无法解析：${messageOf(error)}`)
+      throw new PresetConsoleError(422, `模板「${presetId}」无法解析：${messageOf(error)}`)
     }
     return {
       id: presetId,
@@ -282,9 +282,9 @@ export class PresetStudio {
       }
     }))
     const catalog = buildCatalog(documents)
-    const contextDecay = this.ctx.get('modelMessageDecoration') !== undefined
+    const hasMessageDecoration = this.ctx.get('modelMessageDecoration') !== undefined
     const skipped = new Set(FULL_TEMPLATE_SKIP)
-    if (contextDecay) skipped.add('compaction|cordis:group')
+    if (hasMessageDecoration) skipped.add('compaction|cordis:group')
     const plugins = catalog.tree
       .filter(node => !skipped.has(node.key))
       .map(node => {
@@ -295,9 +295,9 @@ export class PresetStudio {
     return {
       id: FULL_TEMPLATE_ID,
       name: '全量基础',
-      description: contextDecay
-        ? '全量基础：合并当前所有预设的兼容工具与插件（含标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等）；不包含互斥的原生/PTC 工具根和持久终端变体。检测到 dsh-context-decay，官方自动压缩组不加入，保持 context-decay 为唯一自动压缩者。宿主 link 插件与 compress 等由宿主层始终生效。'
-        : '全量基础：合并当前所有预设的兼容工具与插件（含标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等）；不包含互斥的原生/PTC 工具根和持久终端变体。宿主 link 插件与 compress 等由宿主层始终生效。',
+      description: hasMessageDecoration
+        ? '全量基础：合并当前所有预设的兼容工具与插件（含标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等）；不包含互斥的原生/PTC 工具根和持久终端变体。检测到 dsh-context-forgetting（原 dsh-context-decay），官方自动压缩组不加入，保持上下文遗忘插件为唯一自动压缩者。宿主 link 插件与 forget 等由宿主层始终生效。'
+        : '全量基础：合并当前所有预设的兼容工具与插件（含标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等）；不包含互斥的原生/PTC 工具根和持久终端变体。宿主 link 插件与 forget 等由宿主层始终生效。',
       plugins,
     }
   }
@@ -422,7 +422,7 @@ export class PresetStudio {
     await this.init()
     await this.queue
     const presetId = typeof id === 'string' ? id.trim() : ''
-    if (presetId.length === 0) throw new PresetStudioError(400, '缺少模板 ID')
+    if (presetId.length === 0) throw new PresetConsoleError(400, '缺少模板 ID')
     const skills = this.ctx.get('skills')
     if (skills === undefined) return []
     let lease
@@ -456,21 +456,21 @@ export class PresetStudio {
   async addOrUpdate(rawSpec, create) {
     await this.init()
     return this.enqueue(async () => {
-      if (this.closed) throw new PresetStudioError(503, '预设工作室已关闭')
-      if (this.fileErrors.length > 0) throw new PresetStudioError(409, '预设数据文件存在错误，已禁止写入；请先修复数据文件')
+      if (this.closed) throw new PresetConsoleError(503, '预设控制台已关闭')
+      if (this.fileErrors.length > 0) throw new PresetConsoleError(409, '预设数据文件存在错误，已禁止写入；请先修复数据文件')
       let spec
       try {
         spec = validateSpec(rawSpec)
       } catch (error) {
-        throw new PresetStudioError(400, messageOf(error))
+        throw new PresetConsoleError(400, messageOf(error))
       }
       const existing = this.specs.find(candidate => candidate.id === spec.id)
       if (create) {
-        if (existing !== undefined) throw new PresetStudioError(409, `预设 ID「${spec.id}」已经存在`)
+        if (existing !== undefined) throw new PresetConsoleError(409, `预设 ID「${spec.id}」已经存在`)
         const roster = await this.readRoster()
-        if (roster.some(row => row.id === spec.id)) throw new PresetStudioError(409, `预设 ID「${spec.id}」已被现有预设占用`)
+        if (roster.some(row => row.id === spec.id)) throw new PresetConsoleError(409, `预设 ID「${spec.id}」已被现有预设占用`)
       } else if (existing === undefined) {
-        throw new PresetStudioError(404, `自定义预设「${spec.id}」不存在`)
+        throw new PresetConsoleError(404, `自定义预设「${spec.id}」不存在`)
       }
       const next = existing === undefined
         ? [...this.specs, spec]
@@ -483,12 +483,12 @@ export class PresetStudio {
   async delete(id) {
     await this.init()
     return this.enqueue(async () => {
-      if (this.closed) throw new PresetStudioError(503, '预设工作室已关闭')
-      if (this.fileErrors.length > 0) throw new PresetStudioError(409, '预设数据文件存在错误，已禁止写入；请先修复数据文件')
+      if (this.closed) throw new PresetConsoleError(503, '预设控制台已关闭')
+      if (this.fileErrors.length > 0) throw new PresetConsoleError(409, '预设数据文件存在错误，已禁止写入；请先修复数据文件')
       const presetId = typeof id === 'string' ? id.trim() : ''
-      if (!this.specs.some(spec => spec.id === presetId)) throw new PresetStudioError(404, `自定义预设「${presetId}」不存在`)
+      if (!this.specs.some(spec => spec.id === presetId)) throw new PresetConsoleError(404, `自定义预设「${presetId}」不存在`)
       if (this.ctx.agentPresets.defaultId === presetId) {
-        throw new PresetStudioError(409, '这是当前新会话默认预设。请先在「Agent 预设」页改用其他默认预设，再删除它')
+        throw new PresetConsoleError(409, '这是当前新会话默认预设。请先在「Agent 预设」页改用其他默认预设，再删除它')
       }
       await this.commitSpecs(this.specs.filter(spec => spec.id !== presetId))
     })
@@ -496,10 +496,10 @@ export class PresetStudio {
 
   async commitSpecs(nextSpecs) {
     const oldSpecs = structuredClone(this.specs)
-    if (this.closed) throw new PresetStudioError(503, '预设工作室已关闭')
+    if (this.closed) throw new PresetConsoleError(503, '预设控制台已关闭')
     const ids = new Set()
     for (const spec of nextSpecs) {
-      if (ids.has(spec.id)) throw new PresetStudioError(409, `预设 ID「${spec.id}」重复`)
+      if (ids.has(spec.id)) throw new PresetConsoleError(409, `预设 ID「${spec.id}」重复`)
       ids.add(spec.id)
     }
     try {

@@ -1,7 +1,7 @@
 /**
- * Browser half of dsh-preset-studio: the 「手动创建预设」 settings section.
+ * Browser half of dsh-preset-console: the 「手动创建预设」 settings section.
  *
- * 中文：dsh-preset-studio 的浏览器端：「手动创建预设」设置页。页面只负责编辑与
+ * 中文：dsh-preset-console 的浏览器端：「手动创建预设」设置页。页面只负责编辑与
  * 调用宿主 API；真正的保存、注册与权限由宿主侧负责。
  */
 
@@ -11,9 +11,9 @@ import {
   cloneValue, disableLeaf, enableCatalogLeaf, enableLeaf, evaluateCondition, findRowEntry, isJsExpr, isRecord, normalizeGroups, rowKey, walkRows,
 } from './rows.js'
 
-const API_ROOT = 'api/preset-studio'
+const API_ROOT = 'api/preset-console'
 const FULL_TEMPLATE_ID = '__full__'
-const FULL_TEMPLATE_DESCRIPTION = '合并当前所有预设的兼容工具与插件（标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等）；不包含互斥的原生/PTC 工具根和持久终端变体。若检测到 dsh-context-decay，官方自动压缩组不加入。宿主 link 插件与 compress 等始终生效。'
+const FULL_TEMPLATE_DESCRIPTION = '合并当前所有预设的兼容工具与插件（标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等）；不包含互斥的原生/PTC 工具根和持久终端变体。若检测到 dsh-context-forgetting（或提供同一 modelMessageDecoration 接缝的插件），官方自动压缩组不加入。宿主 link 插件与 forget 等始终生效。'
 const FULL_TEMPLATE_OPTION = {
   id: FULL_TEMPLATE_ID,
   name: '全量基础',
@@ -142,7 +142,8 @@ const HOST_TOOL_LABELS = {
   board_post: '发布公共黑板',
   claim_files: '认领文件',
   claim_status: '查看认领状态',
-  compress: '上下文压缩（compress）',
+  compress: '上下文压缩（compress，旧版工具）',
+  forget: '上下文遗忘（forget）',
   pending_apply: '应用待合并修改',
   pending_drop: '丢弃待合并修改',
   pending_show: '查看待合并修改',
@@ -158,7 +159,8 @@ const HOST_TOOL_LABELS = {
   cua_run_code: 'CUA 运行时（cua_run_code）',
 }
 const HOST_TOOL_SOURCES = {
-  compress: 'dsh-context-decay',
+  compress: 'dsh-context-decay（旧名）',
+  forget: 'dsh-context-forgetting',
   claim_files: 'dsh-file-claim',
   claim_status: 'dsh-file-claim',
   pending_apply: 'dsh-file-claim',
@@ -181,17 +183,19 @@ const HOST_TOOL_SOURCES = {
 const PROFILE_PLUGIN_LABELS = {
   'dsh-call-session': '会话调用与公共黑板',
   'dsh-context': '历史上下文面板',
-  'dsh-context-decay': '上下文自觉压缩',
+  'dsh-context-decay': '上下文压缩（旧名）',
+  'dsh-context-forgetting': '上下文遗忘压缩',
   'dsh-file-claim': '文件认领',
   'dsh-persona-switcher': '人设切换',
-  'dsh-preset-studio': '手动预设工作室',
+  'dsh-preset-console': '手动预设控制台',
   'dsh-save-money': '省钱插件',
 }
 const PROMPT_SOURCE_LABELS = {
   'harness:identity': '固定身份句 · DSH 核心 system-prompt',
   'deployment:persona-prefix': '宿主默认 persona 前缀',
   'dsh-file-claim-protocol': 'dsh-file-claim',
-  'context-decay:guidance': 'dsh-context-decay',
+  'context-decay:guidance': 'dsh-context-decay（旧名）',
+  'context-forgetting:guidance': 'dsh-context-forgetting',
   'persona-switcher:catalogue': 'dsh-persona-switcher',
   'ui:deliverable-file-references': 'Web UI · 交付文件引用',
   'harness:source': 'DSH 源码位置',
@@ -545,7 +549,7 @@ function ExtraLeaf({ leaf, env, onToggle, saving }) {
 }
 
 /** Settings section for manually composing agent presets. */
-function PresetStudioSection() {
+function PresetConsoleSection() {
   const [state, setState] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(null)
@@ -1059,7 +1063,7 @@ function PresetStudioSection() {
       <header className="ps-header">
         <h2 className="ps-title">手动创建预设</h2>
         <p className="ps-intro">
-          以现有预设为模板，手工修改系统提示词、开关工具与插件、屏蔽技能。全量目录会列出所有预设的插件行以及宿主层的 link 插件和常驻工具（例如 compress）。保存后，新会话可在「Agent 预设」页选用或设为默认。
+          以现有预设为模板，手工修改系统提示词、开关工具与插件、屏蔽技能。全量目录会列出所有预设的插件行以及宿主层的 link 插件和常驻工具（例如 forget）。保存后，新会话可在「Agent 预设」页选用或设为默认。
         </p>
         <p className="ps-note">预设是一个插件行列表；宿主层的插件和工具由 profile 或运行时统一提供，不随预设变化。这里保留完整 JSON 编辑。</p>
       </header>
@@ -1377,7 +1381,7 @@ function PresetStudioSection() {
                   <div className="ps-panel">
                     <div className="ps-section-head">
                       <h3 className="ps-section-title">宿主常驻（所有预设共享）</h3>
-                      <p className="ps-section-desc">这些插件和工具来自 profile 的 link/npm 安装或宿主运行时，全局生效，不属于某个预设，不能在这个页面按预设开关。compress、文件认领和公共黑板等就在这里。</p>
+                      <p className="ps-section-desc">这些插件和工具来自 profile 的 link/npm 安装或宿主运行时，全局生效，不属于某个预设，不能在这个页面按预设开关。forget（旧版为 compress）、文件认领和公共黑板等就在这里。</p>
                     </div>
                     {inventory === null
                       ? <p className="ps-loading">正在读取宿主插件与工具…</p>
@@ -1411,7 +1415,7 @@ function PresetStudioSection() {
                             ? (
                               <div className="ps-host-section">
                                 <h4 className="ps-subhead">宿主 / 运行时工具（只读）</h4>
-                                <p className="ps-hint">这些工具由宿主插件或运行时注册，所有预设共享；其中 team_task_* 等可能只在特定模式下出现。compress 来自 dsh-context-decay，文件认领工具来自 dsh-file-claim。</p>
+                                <p className="ps-hint">这些工具由宿主插件或运行时注册，所有预设共享；其中 team_task_* 等可能只在特定模式下出现。forget（旧版为 compress）来自 dsh-context-forgetting（原 dsh-context-decay），文件认领工具来自 dsh-file-claim。</p>
                                 <div className="ps-host-tools">
                                   {(inventory.hostTools?.items ?? []).map(tool => (
                                     <div key={tool.name} className="ps-host-tool-row">
@@ -1623,16 +1627,16 @@ export const inject = ['slots']
 export function apply(ctx) {
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.dataset.plugin = 'dsh-preset-studio'
+    style.dataset.plugin = 'dsh-preset-console'
     style.textContent = STYLE
     document.head.appendChild(style)
     return () => { style.remove() }
-  }, 'preset-studio: styles')
+  }, 'preset-console: styles')
 
   ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: 'agent-presets-manual',
     order: 21,
     label: '手动创建预设',
-  }, PresetStudioSection)), 'preset-studio: settings section')
+  }, PresetConsoleSection)), 'preset-console: settings section')
 }

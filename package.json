@@ -1,8 +1,16 @@
 {
-  "name": "dsh-preset-studio",
+  "name": "dsh-preset-console",
   "version": "0.1.0",
   "private": true,
-  "description": "DSH 手动预设工作室：在设置页以现有预设为模板，手动创建、编辑和管理 Agent 预设。",
+  "description": "DSH 手动预设控制台：在设置页以现有预设为模板，手动创建、编辑和管理 Agent 预设。",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LDyty/dsh-preset-console.git"
+  },
+  "homepage": "https://github.com/LDyty/dsh-preset-console#readme",
+  "bugs": {
+    "url": "https://github.com/LDyty/dsh-preset-console/issues"
+  },
   "type": "module",
   "main": "./lib/index.js",
   "exports": {

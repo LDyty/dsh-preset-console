@@ -1,17 +1,17 @@
 /**
- * Host half of dsh-preset-studio.
+ * Host half of dsh-preset-console.
  *
- * 中文：dsh-preset-studio 的宿主端。它读取 <DSH_HOME>/preset-studio/presets.json，
+ * 中文：dsh-preset-console 的宿主端。它读取 <DSH_HOME>/preset-console/presets.json，
  * 把其中保存的用户预注册进 Agent 预设注册表，并通过 owner 专用的 Connection Fetch
  * 路由向 Web 设置页提供模板、技能清单和保存/删除操作。
  */
 
-import { PresetStudio, PresetStudioError } from './studio.js'
+import { PresetConsole, PresetConsoleError } from './console.js'
 
-export const name = 'preset-studio'
+export const name = 'preset-console'
 export const inject = ['agentPresets']
 
-const API_PREFIX = '/api/preset-studio'
+const API_PREFIX = '/api/preset-console'
 const MAX_BODY_BYTES = 4 * 1024 * 1024
 
 function json(body, status = 200) {
@@ -29,7 +29,7 @@ function errorMessage(error) {
 }
 
 function errorStatus(error) {
-  if (error instanceof PresetStudioError) return error.status
+  if (error instanceof PresetConsoleError) return error.status
   if (typeof error === 'object' && error !== null && error.code === 'agent-preset/not-found') return 404
   if (/Duplicate agent preset|already exists/u.test(errorMessage(error))) return 409
   return 500
@@ -38,21 +38,21 @@ function errorStatus(error) {
 async function readJson(request) {
   const header = request.headers.get('content-type') ?? ''
   if (!header.toLowerCase().includes('application/json')) {
-    throw new PresetStudioError(415, '请求必须使用 application/json')
+    throw new PresetConsoleError(415, '请求必须使用 application/json')
   }
   const text = await request.text()
   if (Buffer.byteLength(text, 'utf8') > MAX_BODY_BYTES) {
-    throw new PresetStudioError(413, `请求体不能超过 ${MAX_BODY_BYTES / 1024 / 1024} MB`)
+    throw new PresetConsoleError(413, `请求体不能超过 ${MAX_BODY_BYTES / 1024 / 1024} MB`)
   }
   try {
     return JSON.parse(text)
   } catch {
-    throw new PresetStudioError(400, '请求体不是有效 JSON')
+    throw new PresetConsoleError(400, '请求体不是有效 JSON')
   }
 }
 
 /**
- * Build one JSON Fetch handler that keeps preset-studio errors as HTTP status.
+ * Build one JSON Fetch handler that keeps preset-console errors as HTTP status.
  * @param {() => Promise<unknown>} run Handler body.
  * @param {any} logger Optional host logger for unexpected failures.
  * @returns {(request: Request) => Promise<Response>} Fetch handler.
@@ -75,9 +75,9 @@ function handle(run, logger) {
  * @param {any} ctx Host Cordis context.
  */
 export async function apply(ctx) {
-  const studio = new PresetStudio(ctx)
+  const presetConsole = new PresetConsole(ctx)
   const logger = ctx.logger
-  ctx.effect(() => () => studio.dispose(), 'preset-studio: preset registrations')
+  ctx.effect(() => () => presetConsole.dispose(), 'preset-console: preset registrations')
 
   ctx.inject(['connection'], (scope) => {
     const routes = [
@@ -86,7 +86,7 @@ export async function apply(ctx) {
         methods: ['GET'],
         requestBody: 'buffered',
         fetch: handle(async () => {
-          const state = await studio.state()
+          const state = await presetConsole.state()
           return state
         }, logger),
       },
@@ -96,7 +96,7 @@ export async function apply(ctx) {
         requestBody: 'buffered',
         fetch: handle(async (request) => {
           const id = new URL(request.url).searchParams.get('id') ?? ''
-          return { template: await studio.template(id) }
+          return { template: await presetConsole.template(id) }
         }, logger),
       },
       {
@@ -105,7 +105,7 @@ export async function apply(ctx) {
         requestBody: 'buffered',
         fetch: handle(async (request) => {
           const id = new URL(request.url).searchParams.get('id') ?? ''
-          return { skills: await studio.skills(id) }
+          return { skills: await presetConsole.skills(id) }
         }, logger),
       },
       {
@@ -113,7 +113,7 @@ export async function apply(ctx) {
         methods: ['GET'],
         requestBody: 'buffered',
         fetch: handle(async () => ({
-          inventory: await studio.inventory(),
+          inventory: await presetConsole.inventory(),
         }), logger),
       },
       {
@@ -123,9 +123,9 @@ export async function apply(ctx) {
         fetch: handle(async (request) => {
           const body = await readJson(request)
           if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-            throw new PresetStudioError(400, '请求体必须是对象')
+            throw new PresetConsoleError(400, '请求体必须是对象')
           }
-          const preset = await studio.addOrUpdate(body.preset, body.create === true)
+          const preset = await presetConsole.addOrUpdate(body.preset, body.create === true)
           return { preset }
         }, logger),
       },
@@ -136,17 +136,17 @@ export async function apply(ctx) {
         fetch: handle(async (request) => {
           const body = await readJson(request)
           if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-            throw new PresetStudioError(400, '请求体必须是对象')
+            throw new PresetConsoleError(400, '请求体必须是对象')
           }
-          await studio.delete(body.id)
+          await presetConsole.delete(body.id)
           return {}
         }, logger),
       },
     ]
     for (const route of routes) {
-      scope.effect(() => scope.connection.fetch.register(route), `preset-studio: ${route.path}`)
+      scope.effect(() => scope.connection.fetch.register(route), `preset-console: ${route.path}`)
     }
   })
 
-  await studio.init()
+  await presetConsole.init()
 }

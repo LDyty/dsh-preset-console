@@ -107,7 +107,7 @@ test('catalog merges all preset families without duplicates', () => {
     plugins: [
       { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true }, source: 'standard-config' },
       group('delegation', [{ id: 'tool-subagent', name: '@deepseek-ai/dsh-tool-subagent' }]),
-      { id: 'preset-studio-tool-filter', name: 'dsh-preset-studio/tool-filter', config: { deny: ['x'] } },
+      { id: 'preset-console-tool-filter', name: 'dsh-preset-console/tool-filter', config: { deny: ['x'] } },
     ],
   }
   const chat = {
@@ -136,7 +136,7 @@ test('catalog merges all preset families without duplicates', () => {
   assert.equal(catalog.tree[0].key, rowKey({ id: 'tool-web', name: '@deepseek-ai/dsh-tool-web' }))
   assert.equal(catalog.tree[0].row.config.fetch, true)
   assert.equal(catalog.tree.filter(node => node.key === catalog.tree[0].key).length, 1)
-  assert.equal(catalog.tree.some(node => node.key === rowKey({ id: 'preset-studio-tool-filter', name: 'dsh-preset-studio/tool-filter' })), false)
+  assert.equal(catalog.tree.some(node => node.key === rowKey({ id: 'preset-console-tool-filter', name: 'dsh-preset-console/tool-filter' })), false)
   const groupNode = catalog.tree.find(node => node.key === 'delegation|cordis:group')
   assert.equal(groupNode.group, true)
   assert.equal(groupNode.row.config, undefined)

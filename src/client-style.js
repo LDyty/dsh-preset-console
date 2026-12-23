@@ -1,4 +1,4 @@
-/** Browser styles for the preset studio settings section. */
+/** Browser styles for the preset console settings section. */
 export const STYLE = `
 .ps-root {
   display: flex;

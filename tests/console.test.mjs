@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PresetStudio, PresetStudioError } from '../src/studio.js'
+import { PresetConsole, PresetConsoleError } from '../src/console.js'
 
 const STANDARD = `- id: persona
   name: '@deepseek-ai/dsh-persona'
@@ -21,7 +21,7 @@ const STANDARD = `- id: persona
 `
 
 async function fixture(t) {
-  const home = await mkdtemp(join(tmpdir(), 'dsh-preset-studio-'))
+  const home = await mkdtemp(join(tmpdir(), 'dsh-preset-console-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const roster = new Map([
     ['standard', { id: 'standard', name: 'Standard', description: 'built in', order: 1 }],
@@ -133,34 +133,34 @@ function spec(id, extra = {}) {
 
 test('template and skill reads preserve expressions and scope filtering', async (t) => {
   const f = await fixture(t)
-  const studio = new PresetStudio(f.ctx)
-  await studio.init()
-  const template = await studio.template('standard')
+  const presetConsole = new PresetConsole(f.ctx)
+  await presetConsole.init()
+  const template = await presetConsole.template('standard')
   assert.equal(template.id, 'standard')
   assert.equal(template.plugins[2].disabled.__jsExpr, "process.platform === 'win32'")
-  assert.deepEqual(await studio.skills('standard'), [
+  assert.deepEqual(await presetConsole.skills('standard'), [
     { name: 'alpha', description: 'a', source: 'user-dsh', provider: 'filesystem' },
     { name: 'zeta', description: 'z', source: 'custom', provider: 'filesystem' },
   ])
   assert.equal(f.scopeDisposed, 1)
-  await assert.rejects(() => studio.template('missing'), error => error instanceof PresetStudioError && error.status === 404)
+  await assert.rejects(() => presetConsole.template('missing'), error => error instanceof PresetConsoleError && error.status === 404)
 })
 
 test('the virtual full template composes the union and resolves its skills through standard', async (t) => {
   const f = await fixture(t)
-  const studio = new PresetStudio(f.ctx)
-  const template = await studio.template('__full__')
+  const presetConsole = new PresetConsole(f.ctx)
+  const template = await presetConsole.template('__full__')
   assert.equal(template.id, '__full__')
   assert.equal(template.name, '全量基础')
   assert.ok(template.plugins.some(row => row.id === 'tool-web'))
   assert.ok(template.plugins.some(row => row.id === 'persona'))
-  assert.ok((await studio.skills('__full__')).some(skill => skill.name === 'zeta'))
+  assert.ok((await presetConsole.skills('__full__')).some(skill => skill.name === 'zeta'))
 })
 
 test('inventory exposes catalog rows, host tools, and host prompt sections', async (t) => {
   const f = await fixture(t)
-  const studio = new PresetStudio(f.ctx)
-  const inventory = await studio.inventory()
+  const presetConsole = new PresetConsole(f.ctx)
+  const inventory = await presetConsole.inventory()
   assert.equal(inventory.catalog.counts.leaves > 0, true)
   assert.deepEqual(inventory.hostTools.items.map(tool => tool.name), ['claim_files', 'compress'])
   assert.equal(inventory.hostPrompt.sections[0].name, 'harness:identity')
@@ -169,64 +169,64 @@ test('inventory exposes catalog rows, host tools, and host prompt sections', asy
 
 test('creates, persists, lists, edits, and deletes custom presets', async (t) => {
   const f = await fixture(t)
-  const studio = new PresetStudio(f.ctx)
-  await studio.init()
-  await studio.addOrUpdate(spec('mine'), true)
+  const presetConsole = new PresetConsole(f.ctx)
+  await presetConsole.init()
+  await presetConsole.addOrUpdate(spec('mine'), true)
   assert.equal(f.registered.length, 1)
   assert.equal(f.registered[0].id, 'mine')
   assert.equal(f.registered[0].plugins[0].config.prefix, 'hello')
-  const file = await readFile(join(f.home, 'preset-studio', 'presets.json'), 'utf8')
+  const file = await readFile(join(f.home, 'preset-console', 'presets.json'), 'utf8')
   assert.match(file, /"id": "mine"/)
-  let state = await studio.state()
+  let state = await presetConsole.state()
   assert.equal(state.presets.length, 1)
   assert.equal(state.presets[0].id, 'mine')
   assert.equal(state.roster.find(row => row.id === 'mine').name, 'My mode')
   assert.equal(state.roster.find(row => row.id === 'standard').isDefault, true)
 
-  await studio.addOrUpdate(spec('mine', { name: 'Renamed', plugins: [{ id: 'tool-web', name: '@deepseek-ai/dsh-tool-web' }] }), false)
-  state = await studio.state()
+  await presetConsole.addOrUpdate(spec('mine', { name: 'Renamed', plugins: [{ id: 'tool-web', name: '@deepseek-ai/dsh-tool-web' }] }), false)
+  state = await presetConsole.state()
   assert.equal(state.presets[0].name, 'Renamed')
   assert.equal(state.presets[0].plugins.length, 1)
   assert.equal(f.disposeCalls.length, 1)
 
-  await studio.delete('mine')
-  state = await studio.state()
+  await presetConsole.delete('mine')
+  state = await presetConsole.state()
   assert.equal(state.presets.length, 0)
   assert.equal(state.roster.some(row => row.id === 'mine'), false)
-  await assert.rejects(() => studio.delete('mine'), error => error.status === 404)
+  await assert.rejects(() => presetConsole.delete('mine'), error => error.status === 404)
 })
 
 test('rejects duplicate ids, built-in collisions, and deleting the default', async (t) => {
   const f = await fixture(t)
-  const studio = new PresetStudio(f.ctx)
-  await studio.init()
-  await studio.addOrUpdate(spec('mine'), true)
-  await assert.rejects(() => studio.addOrUpdate(spec('mine'), true), error => error.status === 409)
-  await assert.rejects(() => studio.addOrUpdate(spec('standard'), true), error => error.status === 409)
+  const presetConsole = new PresetConsole(f.ctx)
+  await presetConsole.init()
+  await presetConsole.addOrUpdate(spec('mine'), true)
+  await assert.rejects(() => presetConsole.addOrUpdate(spec('mine'), true), error => error.status === 409)
+  await assert.rejects(() => presetConsole.addOrUpdate(spec('standard'), true), error => error.status === 409)
   f.ctx.agentPresets.defaultId = 'mine'
-  await assert.rejects(() => studio.delete('mine'), error => error.status === 409)
+  await assert.rejects(() => presetConsole.delete('mine'), error => error.status === 409)
   f.ctx.agentPresets.defaultId = 'standard'
-  await studio.delete('mine')
+  await presetConsole.delete('mine')
 })
 
 test('blocks writes when the store has invalid entries', async (t) => {
   const f = await fixture(t)
-  const dir = join(f.home, 'preset-studio')
+  const dir = join(f.home, 'preset-console')
   await mkdir(dir, { recursive: true })
   await writeFile(join(dir, 'presets.json'), JSON.stringify({ presets: [{ id: 'BAD', name: 'x', plugins: [] }] }), 'utf8')
-  const studio = new PresetStudio(f.ctx)
-  await studio.init()
-  const state = await studio.state()
+  const presetConsole = new PresetConsole(f.ctx)
+  await presetConsole.init()
+  const state = await presetConsole.state()
   assert.equal(state.fileErrors.length, 1)
-  await assert.rejects(() => studio.addOrUpdate(spec('mine'), true), error => error.status === 409)
+  await assert.rejects(() => presetConsole.addOrUpdate(spec('mine'), true), error => error.status === 409)
 })
 
 test('dispose removes every registered preset once', async (t) => {
   const f = await fixture(t)
-  const studio = new PresetStudio(f.ctx)
-  await studio.init()
-  await studio.addOrUpdate(spec('mine'), true)
-  await studio.dispose()
+  const presetConsole = new PresetConsole(f.ctx)
+  await presetConsole.init()
+  await presetConsole.addOrUpdate(spec('mine'), true)
+  await presetConsole.dispose()
   assert.deepEqual(f.disposeCalls, ['mine'])
   assert.equal(f.roster.has('mine'), false)
 })

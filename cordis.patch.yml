@@ -1,6 +1,7 @@
-# Bundle patch for dsh-preset-studio.
-# 中文：dsh-preset-studio 的组合包 patch；只要 profile 把本包列入 bundles，
-# 就会插入宿主插件。用户预设保存在 <DSH_HOME>/preset-studio/presets.json。
+# Bundle patch for dsh-preset-console.
+# 中文：dsh-preset-console 的组合包 patch；只要 profile 把本包列入 bundles，
+# 就会插入宿主插件（id: preset-console）。用户预设保存在
+# <DSH_HOME>/preset-console/presets.json。
 - insert:
-    - id: preset-studio
-      name: dsh-preset-studio
+    - id: preset-console
+      name: dsh-preset-console
