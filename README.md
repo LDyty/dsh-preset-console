@@ -91,3 +91,7 @@ npm run check
 - 互斥变体会自动处理或从「全量基础」中排除：原生/PTC 工具根不能共存，标准终端与持久终端会注册同名工具；官方自动压缩组在检测到上下文遗忘插件（`dsh-context-forgetting`）时不会加入全量基础模板，但其条目仍在全量目录中，可手动勾选。
 - 默认预设的切换仍由原「Agent 预设」页负责；删除当前默认预设会被拒绝。
 - 当前没有为同一个预设 ID 保留历史版本的 UI；注册表会为已经开始的会话保留旧 revision，但不会把旧版本列出来供回滚。
+
+## 许可
+
+MITNC-1.0（MIT + NO CLAUDE License，SPDX：`LicenseRef-MITNC-1.0`），见 [LICENSE](LICENSE)。该许可证在 MIT 的基础上排除 Anthropic / Claude 相关方使用。
