@@ -11,6 +11,7 @@ import {
   cloneValue, disableLeaf, enableCatalogLeaf, enableLeaf, evaluateCondition, findRowEntry, isJsExpr, isRecord,
   isReservedRow, normalizeGroups, normalizeToolFilter, rowKey, TOOL_FILTER_RESERVED_TOOL, walkRows,
 } from './rows.js'
+import { rowDescription, toolDescription, toolLabel } from './descriptions.js'
 
 const API_ROOT = 'api/preset-console'
 const FULL_TEMPLATE_ID = '__full__'
@@ -136,28 +137,6 @@ const PRESET_SOURCE_LABELS = {
   cordis: '创造',
   chat: '对话',
   minimal: '最小',
-}
-const HOST_TOOL_LABELS = {
-  board_clear: '清理公共黑板',
-  board_list: '读取公共黑板',
-  board_post: '发布公共黑板',
-  claim_files: '认领文件',
-  claim_status: '查看认领状态',
-  compress: '上下文压缩（compress，旧版工具）',
-  forget: '上下文遗忘（forget）',
-  pending_apply: '应用待合并修改',
-  pending_drop: '丢弃待合并修改',
-  pending_show: '查看待合并修改',
-  pending_write: '写入待合并修改',
-  release_files: '释放文件认领',
-  session_call: '调用其他会话',
-  session_query: '查询活跃会话',
-  team_task_create: '创建团队任务',
-  team_task_get: '读取团队任务',
-  team_task_list: '列出团队任务',
-  team_task_update: '更新团队任务',
-  who_claims: '查询路径认领',
-  cua_run_code: 'CUA 运行时（cua_run_code）',
 }
 const HOST_TOOL_SOURCES = {
   compress: 'dsh-context-decay（旧名）',
@@ -359,6 +338,26 @@ function uniquePresetId(state) {
 
 function Banner({ tone, children }) {
   return <p className={`ps-banner ps-banner-${tone}`} role={tone === 'error' ? 'alert' : undefined}>{children}</p>
+}
+
+function ToolCopy({ name, description }) {
+  const zh = toolDescription(name)
+  if (zh.length === 0) {
+    return description ? <div className="ps-host-desc">{description}</div> : null
+  }
+  return (
+    <>
+      <div className="ps-host-desc">{zh}</div>
+      {description && description !== zh
+        ? (
+          <details className="ps-details ps-tool-original">
+            <summary>原始工具说明</summary>
+            <div className="ps-host-desc">{description}</div>
+          </details>
+        )
+        : null}
+    </>
+  )
 }
 
 function catalogLeafIndex(tree) {
@@ -692,6 +691,7 @@ function CatalogLeaf({
   const conditional = present && !state.known
   const checked = present && state.known && !state.disabled
   const label = rowLabel(node.row)
+  const description = rowDescription(node.row)
   const row = present ? current.row : node.row
   const schemaState = schemaCache?.[node.row.name]
   return (
@@ -718,6 +718,7 @@ function CatalogLeaf({
           <div className="ps-tree-meta">
             <code>{node.row.name}</code>{typeof node.row.id === 'string' && node.row.id.length > 0 ? ` · ${node.row.id}` : ''}
           </div>
+          {description ? <p className="ps-row-desc">{description}</p> : null}
         </div>
       </div>
       {row.config !== undefined
@@ -765,6 +766,7 @@ function CatalogTree({
   return nodes.map(node => {
     if (!isRecord(node)) return null
     if (node.group === true) {
+      const description = rowDescription(node.row)
       return (
         <div key={node.key} className="ps-catalog-group">
           <div className="ps-catalog-group-head">
@@ -772,6 +774,7 @@ function CatalogTree({
             <span className="ps-badge">组</span>
             {sourceBadge(node.source)}
           </div>
+          {description ? <p className="ps-row-desc ps-catalog-group-desc">{description}</p> : null}
           <div className="ps-tree-children">
             <CatalogTree
               nodes={node.children}
@@ -817,6 +820,7 @@ function ExtraLeaf({
   const conditional = !state.known
   const checked = state.known && !state.disabled
   const label = rowLabel(leaf.row)
+  const description = rowDescription(leaf.row)
   const schemaState = schemaCache?.[leaf.row.name]
   return (
     <div className="ps-catalog-leaf">
@@ -837,6 +841,7 @@ function ExtraLeaf({
           <div className="ps-tree-meta">
             <code>{leaf.row.name}</code>{typeof leaf.row.id === 'string' && leaf.row.id.length > 0 ? ` · ${leaf.row.id}` : ''}
           </div>
+          {description ? <p className="ps-row-desc">{description}</p> : null}
         </div>
       </div>
       {leaf.row.config !== undefined
@@ -1505,7 +1510,8 @@ function PresetConsoleSection() {
     if (query.length === 0) return true
     return tool.name.toLowerCase().includes(query)
       || (tool.description ?? '').toLowerCase().includes(query)
-      || (HOST_TOOL_LABELS[tool.name] ?? '').toLowerCase().includes(query)
+      || toolLabel(tool.name).toLowerCase().includes(query)
+      || toolDescription(tool.name).toLowerCase().includes(query)
   })
 
   if (loading && state === null) {
@@ -1526,7 +1532,7 @@ function PresetConsoleSection() {
       <header className="ps-header">
         <h2 className="ps-title">手动创建预设</h2>
         <p className="ps-intro">
-          以现有预设为模板，手工修改系统提示词、开关插件行、调整每个插件的参数、按工具名逐个屏蔽模型工具、屏蔽技能。全量目录会列出所有预设的插件行以及宿主层的 link 插件和常驻工具（例如 forget）。保存后，新会话可在「Agent 预设」页选用或设为默认。
+          以现有预设为模板，手工修改系统提示词、开关插件行、调整每个插件的参数、按工具名逐个屏蔽模型工具、屏蔽技能。全量目录会列出所有预设的插件行以及宿主层的 link 插件和常驻工具（例如 forget），每个条目和模型工具都带中文说明。保存后，新会话可在「Agent 预设」页选用或设为默认。
         </p>
         <p className="ps-note">预设是一个插件行列表；宿主插件由 profile 统一加载，不能按预设卸载，但宿主工具可以在预设里按名称隐藏。这里保留完整 JSON 编辑，并额外提供插件行配置与逐工具屏蔽。</p>
       </header>
@@ -1777,7 +1783,7 @@ function PresetConsoleSection() {
                   <div className="ps-panel">
                     <div className="ps-section-head">
                       <h3 className="ps-section-title">工具与插件（全量目录）</h3>
-                      <p className="ps-section-desc">下面列出从所有预设合并出的全部插件行。当前预设没有的条目也会显示为未勾选；勾选后会加入当前预设，必要时连同其分组一起加入。这里的开关作用于整行插件行；一个插件行可能注册多个模型工具，若只想隐藏其中某几个工具，用下方「逐个工具」的屏蔽列表。每行还可以通过「编辑行配置」调整插件导出的 Config 字段（例如 <code>dsh-tool-jobs</code> 的 <code>allowWait</code>）。</p>
+                      <p className="ps-section-desc">下面列出从所有预设合并出的全部插件行。当前预设没有的条目也会显示为未勾选；勾选后会加入当前预设，必要时连同其分组一起加入。每个条目下方都有中文说明；这里的开关作用于整行插件行，一个插件行可能注册多个模型工具，若只想隐藏其中某几个工具，用下方「逐个工具」的屏蔽列表。每行还可以通过「编辑行配置」调整插件导出的 Config 字段（例如 <code>dsh-tool-jobs</code> 的 <code>allowWait</code>）。</p>
                     </div>
                     {toolNote === null ? null : <Banner tone="warning">{toolNote}</Banner>}
                     {inventory !== null && inventoryError !== null
@@ -1855,7 +1861,7 @@ function PresetConsoleSection() {
                     <div className="ps-section-head">
                       <h3 className="ps-section-title">逐个工具（深度配置）</h3>
                       <p className="ps-section-desc">
-                        读取 {toolTargetId === 'standard' ? '标准模板' : `预设「${toolTargetId}」`} 中模型可见的工具及其参数。取消勾选只会把这个工具名加入预设的屏蔽列表；插件行仍然加载，但模型看不到这个工具。保存后对新会话生效。
+                        读取 {toolTargetId === 'standard' ? '标准模板' : `预设「${toolTargetId}」`} 中模型可见的工具及其参数；每个工具显示中文名称、中文用途和原始工具说明。取消勾选只会把这个工具名加入预设的屏蔽列表；插件行仍然加载，但模型看不到这个工具。保存后对新会话生效。
                       </p>
                     </div>
                     <p className="ps-hint">当前列表 {toolDetail.items.length} 个工具，已屏蔽 {deniedTools.length} 个。工具明细反映当前已保存的预设（新预设反映模板）；修改插件行或行配置后，请先保存，再点「刷新工具明细」。独立注册的系统提示段落不会随工具屏蔽一起删除。</p>
@@ -1905,13 +1911,13 @@ function PresetConsoleSection() {
                                 />
                                 <div className="ps-tree-text">
                                   <div className="ps-tree-title">
-                                    <span className="ps-tree-label">{HOST_TOOL_LABELS[tool.name] ?? tool.name}</span>
+                                    <span className="ps-tree-label">{toolLabel(tool.name)}</span>
                                     <span className="ps-badge">{tool.source === 'host' ? '宿主/全局' : '预设作用域'}</span>
                                     {denied ? <span className="ps-badge ps-badge-warn">已屏蔽</span> : null}
                                     {protectedTool ? <span className="ps-badge ps-badge-warn">PTC 入口，不可屏蔽</span> : null}
                                   </div>
                                   <div className="ps-host-meta"><code>{tool.name}</code></div>
-                                  {tool.description ? <div className="ps-host-desc">{tool.description}</div> : null}
+                                  <ToolCopy name={tool.name} description={tool.description} />
                                   {tool.parameterRows?.length > 0
                                     ? (
                                       <div className="ps-tool-params">
@@ -2033,15 +2039,13 @@ function PresetConsoleSection() {
                                       <input className="ps-checkbox" type="checkbox" checked disabled onChange={() => {}} aria-label={`${tool.name} 宿主注册`} />
                                       <div className="ps-tree-text">
                                         <div className="ps-tree-title">
-                                          <span className="ps-tree-label">{HOST_TOOL_LABELS[tool.name] ?? tool.name}</span>
+                                          <span className="ps-tree-label">{toolLabel(tool.name)}</span>
                                           {HOST_TOOL_SOURCES[tool.name] !== undefined
                                             ? <span className="ps-badge">{HOST_TOOL_SOURCES[tool.name]}</span>
                                             : <span className="ps-badge">宿主工具</span>}
                                         </div>
                                         <div className="ps-host-meta"><code>{tool.name}</code></div>
-                                        {tool.description
-                                          ? <div className="ps-host-desc">{tool.description}</div>
-                                          : null}
+                                        <ToolCopy name={tool.name} description={tool.description} />
                                       </div>
                                     </div>
                                   ))}
@@ -2050,14 +2054,12 @@ function PresetConsoleSection() {
                                       <input className="ps-checkbox" type="checkbox" checked disabled onChange={() => {}} aria-label={`${tool.name} 运行时工具`} />
                                       <div className="ps-tree-text">
                                         <div className="ps-tree-title">
-                                          <span className="ps-tree-label">{HOST_TOOL_LABELS[tool.name] ?? tool.name}</span>
+                                          <span className="ps-tree-label">{toolLabel(tool.name)}</span>
                                           <span className="ps-badge">运行时</span>
                                           {tool.source ? <span className="ps-badge">{tool.source}</span> : null}
                                         </div>
                                         <div className="ps-host-meta"><code>{tool.name}</code></div>
-                                        {tool.description
-                                          ? <div className="ps-host-desc">{tool.description}</div>
-                                          : null}
+                                        <ToolCopy name={tool.name} description={tool.description} />
                                       </div>
                                     </div>
                                   ))}

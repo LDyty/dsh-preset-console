@@ -152,6 +152,10 @@ export const STYLE = `
   font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 10.5px; line-height: 16px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere;
 }
+.ps-row-desc {
+  margin: 2px 0 0; font-size: 11px; line-height: 17px;
+  color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere;
+}
 .ps-tree-children {
   display: flex; flex-direction: column; gap: 2px;
   margin-left: 20px; padding-left: 10px; border-left: 0.5px solid var(--dsw-alias-border-l3);
@@ -192,6 +196,7 @@ export const STYLE = `
 .ps-catalog-group + .ps-catalog-group { margin-top: 4px; border-top: 0.5px solid var(--dsw-alias-border-l2); padding-top: 8px; }
 .ps-catalog-group-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 4px 5px; }
 .ps-catalog-group-title { font-size: 13px; font-weight: 500; line-height: 20px; color: var(--dsw-alias-label-primary); }
+.ps-catalog-group-desc { margin: -2px 4px 4px; }
 .ps-catalog-leaf { display: flex; flex-direction: column; }
 .ps-catalog-leaf .ps-details { margin-left: 22px; }
 .ps-extra-leaves { display: flex; flex-direction: column; gap: 6px; }
@@ -211,6 +216,8 @@ export const STYLE = `
   font-size: 10.5px; line-height: 16px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere;
 }
 .ps-host-desc { font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.ps-tool-original { margin-left: 0; }
+.ps-tool-original summary { margin-top: 2px; }
 .ps-identity {
   display: flex; flex-direction: column; gap: 4px; padding: 10px 12px;
   border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-lg);
