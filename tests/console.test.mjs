@@ -252,6 +252,35 @@ test('rejects duplicate ids, built-in collisions, and deleting the default', asy
   await presetConsole.delete('mine')
 })
 
+test('rejects dependency conflicts caused by disabling a provider row', async (t) => {
+  const f = await fixture(t)
+  const presetConsole = new PresetConsole(f.ctx)
+  await presetConsole.init()
+  await assert.rejects(() => presetConsole.addOrUpdate(spec('mine', {
+    plugins: [
+      { id: 'pty', name: '@deepseek-ai/dsh-terminal', disabled: true },
+      { id: 'persistent-pwsh', name: '@deepseek-ai/dsh-tool-pwsh-persistent' },
+    ],
+  }), true), error => error instanceof PresetConsoleError && error.status === 422 && /依赖冲突/u.test(error.message))
+  assert.equal(f.registered.some(definition => definition.id === 'mine'), false)
+})
+
+test('host-provided services suppress dependency conflicts', async (t) => {
+  const f = await fixture(t)
+  const originalGet = f.ctx.get
+  f.ctx.get = name => name === 'compaction' ? {} : originalGet(name)
+  const presetConsole = new PresetConsole(f.ctx)
+  await presetConsole.init()
+  assert.equal((await presetConsole.state()).services.compaction, true)
+  await presetConsole.addOrUpdate(spec('mine', {
+    plugins: [
+      { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', disabled: true },
+      { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
+    ],
+  }), true)
+  assert.equal(f.registered[0].id, 'mine')
+})
+
 test('blocks writes when the store has invalid entries', async (t) => {
   const f = await fixture(t)
   const dir = join(f.home, 'preset-console')
@@ -316,7 +345,10 @@ test('tools() lists preset-visible tools with provenance and parameter rows', as
   assert.equal(job.parameterRows[1].required, undefined)
   assert.equal(f.scopeDisposed, before + 1)
   const full = await presetConsole.tools('__full__')
-  assert.equal(full.scopeId, 'standard')
+  assert.equal(full.scopeId, null)
+  assert.deepEqual(full.items, [])
+  assert.match(full.note, /保存/u)
+  assert.equal(f.scopeDisposed, before + 1)
   await assert.rejects(() => presetConsole.tools('missing'), error => error instanceof PresetConsoleError && error.status === 404)
 })
 

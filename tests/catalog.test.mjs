@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  cloneValue, disableLeaf, enableCatalogLeaf, enableLeaf, evaluateCondition, findRowEntry, normalizeGroups, rowKey,
+  cloneValue, disableLeaf, enableCatalogLeaf, enableLeaf, evaluateCondition, findDependencyConflicts,
+  findRowEntry, normalizeGroups, rowKey,
 } from '../src/rows.js'
 import { buildCatalog, countCatalog } from '../src/catalog.js'
 
@@ -71,6 +72,51 @@ test('catalog leaf insertion expands an absent group to its full set', () => {
   assert.equal(shell.config.length, 2)
   assert.deepEqual(shell.config.map(row => row.id), ['pty', 'persistent-bash'])
   assert.equal(shell.config[1].disabled, undefined)
+})
+
+test('condition-disabled rows keep their JS condition when enabled through row helpers', () => {
+  const condition = { __jsExpr: "process.platform === 'win32'" }
+  const leaf = { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash' }
+  const existing = enableLeaf([{ ...leaf, disabled: condition }], leaf)
+  assert.deepEqual(existing[0].disabled, condition)
+
+  const inserted = enableLeaf([], { ...leaf, disabled: condition }, [
+    { id: 'shell', name: 'cordis:group', group: true, config: [] },
+  ])
+  assert.deepEqual(inserted[0].config[0].disabled, condition)
+
+  const grouped = enableLeaf([
+    group('shell', [leaf], { __jsExpr: 'hostCondition()' }),
+  ], leaf, [])
+  assert.deepEqual(grouped[0].disabled, { __jsExpr: 'hostCondition()' })
+})
+
+test('dependency checks catch disabled service providers with enabled dependents', () => {
+  const env = { platform: 'win32', hasProfileContext: true, services: {} }
+  const rows = [
+    { id: 'pty', name: '@deepseek-ai/dsh-terminal', disabled: true },
+    { id: 'persistent-pwsh', name: '@deepseek-ai/dsh-tool-pwsh-persistent' },
+    { id: 'workflow-ptc', name: '@deepseek-ai/dsh-workflow-ptc', disabled: true },
+    { id: 'tool-workflow', name: '@deepseek-ai/dsh-tool-workflow' },
+    { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', disabled: true },
+    { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
+  ]
+  assert.deepEqual(findDependencyConflicts(rows, env).map(conflict => conflict.dependentKey.split('|')[0]), [
+    'persistent-pwsh',
+    'tool-workflow',
+    'command-compact',
+  ])
+  assert.deepEqual(findDependencyConflicts(rows, {
+    ...env,
+    services: { terminals: true, workflowEngine: true, compaction: true },
+  }), [])
+  const missing = findDependencyConflicts(rows.filter(row => row.id !== 'pty'), env)
+  assert.deepEqual(missing.map(conflict => conflict.dependentKey.split('|')[0]), [
+    'persistent-pwsh',
+    'tool-workflow',
+    'command-compact',
+  ])
+  assert.equal(missing[0].providerPresent, false)
 })
 
 test('disabling a leaf leaves missing rows alone and findRowEntry exposes ancestors', () => {

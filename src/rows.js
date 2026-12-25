@@ -12,6 +12,30 @@ export const TOOL_FILTER_ROW_NAME = 'dsh-preset-console/tool-filter'
 /** PTC program transport name that tools.restrict() forbids naming. */
 export const TOOL_FILTER_RESERVED_TOOL = 'run_code'
 
+/** Known service dependencies among preset rows. A provider row mounts the service its dependents inject. */
+const DEPENDENCY_RULES = [
+  {
+    service: 'terminals',
+    provider: 'pty|@deepseek-ai/dsh-terminal',
+    dependents: [
+      'terminal-bash|@deepseek-ai/dsh-terminal-bash',
+      'terminal-pwsh|@deepseek-ai/dsh-terminal-bash',
+      'persistent-bash|@deepseek-ai/dsh-tool-bash-persistent',
+      'persistent-pwsh|@deepseek-ai/dsh-tool-pwsh-persistent',
+    ],
+  },
+  {
+    service: 'workflowEngine',
+    provider: 'workflow-ptc|@deepseek-ai/dsh-workflow-ptc',
+    dependents: ['tool-workflow|@deepseek-ai/dsh-tool-workflow'],
+  },
+  {
+    service: 'compaction',
+    provider: 'compaction-basic|@deepseek-ai/dsh-compaction-basic',
+    dependents: ['command-compact|@deepseek-ai/dsh-command-compact'],
+  },
+]
+
 /** Whether a value is a plain object. */
 export function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -209,10 +233,48 @@ export function normalizeGroups(rows, env) {
 }
 
 /**
+ * Find known dependency conflicts in a preset composition. A conflict means
+ * a dependent row that needs a service is still enabled while the provider
+ * row is absent or disabled, and the host does not already provide the
+ * service. A host-provided service suppresses the rule because the dependent
+ * can still activate without the preset row.
+ * @param {unknown} rows Plugin rows to inspect.
+ * @param {{platform:string, hasProfileContext:boolean, services?:Record<string, boolean>}} env Host facts.
+ * @returns {{service:string, providerKey:string, dependentKey:string, providerPresent:boolean}[]} Conflicts in rule order.
+ */
+export function findDependencyConflicts(rows, env) {
+  const normalized = normalizeGroups(rows, env)
+  const leaves = new Map(collectLeafRows(normalized).map(row => [rowKey(row), row]))
+  const conflicts = []
+  for (const rule of DEPENDENCY_RULES) {
+    if (env.services?.[rule.service] === true) continue
+    const provider = leaves.get(rule.provider)
+    if (provider !== undefined) {
+      const providerState = evaluateCondition(provider.disabled, env)
+      if (!providerState.known || providerState.disabled !== true) continue
+    }
+    for (const dependentKey of rule.dependents) {
+      const dependent = leaves.get(dependentKey)
+      if (dependent === undefined) continue
+      const dependentState = evaluateCondition(dependent.disabled, env)
+      if (!dependentState.known || dependentState.disabled === true) continue
+      conflicts.push({
+        service: rule.service,
+        providerKey: rule.provider,
+        dependentKey,
+        providerPresent: provider !== undefined,
+      })
+    }
+  }
+  return conflicts
+}
+
+/**
  * Enable one catalog leaf in a preset. If the leaf is already present
  * anywhere, enable it and its ancestor groups. If it is absent, insert it at
  * the end of its canonical group path, creating minimal ancestor groups (only
- * the selected leaf) when needed.
+ * the selected leaf) when needed. A row whose `disabled` is a JS environment
+ * condition is left untouched: the visual editor must not clear that condition.
  * @param {unknown} rows Current plugin rows.
  * @param {Record<string, unknown>} leafRow Canonical leaf row.
  * @param {Record<string, unknown>[]} ancestorGroups Group rows from root to parent.
@@ -223,8 +285,12 @@ export function enableLeaf(rows, leafRow, ancestorGroups = []) {
   const key = rowKey(leafRow)
   const found = findRowEntry(next, key)
   if (found !== undefined) {
+    if (isJsExpr(found.row.disabled)) return next
     delete found.row.disabled
-    for (const group of found.ancestors) delete group.disabled
+    for (const group of found.ancestors) {
+      if (isJsExpr(group.disabled)) continue
+      delete group.disabled
+    }
     return next
   }
   let container = next
@@ -233,17 +299,17 @@ export function enableLeaf(rows, leafRow, ancestorGroups = []) {
     let target = container.find(row => isRecord(row) && row.group === true && rowKey(row) === groupKey)
     if (target === undefined) {
       target = cloneValue(group)
-      delete target.disabled
+      if (!isJsExpr(target.disabled)) delete target.disabled
       target.config = []
       container.push(target)
     } else {
-      delete target.disabled
+      if (!isJsExpr(target.disabled)) delete target.disabled
       if (!Array.isArray(target.config)) target.config = []
     }
     container = target.config
   }
   const inserted = cloneValue(leafRow)
-  delete inserted.disabled
+  if (!isJsExpr(inserted.disabled)) delete inserted.disabled
   container.push(inserted)
   return next
 }

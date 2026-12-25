@@ -8,7 +8,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { STYLE } from './client-style.js'
 import {
-  cloneValue, disableLeaf, enableCatalogLeaf, enableLeaf, evaluateCondition, findRowEntry, isJsExpr, isRecord,
+  cloneValue, disableLeaf, enableCatalogLeaf, enableLeaf, evaluateCondition, findDependencyConflicts, findRowEntry,
+  isJsExpr, isRecord,
   isReservedRow, normalizeGroups, normalizeToolFilter, rowKey, TOOL_FILTER_RESERVED_TOOL, walkRows,
 } from './rows.js'
 import { rowDescription, toolDescription, toolLabel } from './descriptions.js'
@@ -230,6 +231,20 @@ function rowLabel(row) {
   if (MODULE_LABELS[row.name] !== undefined) return MODULE_LABELS[row.name]
   if (typeof row.id === 'string' && row.id.length > 0) return row.id
   return row.name
+}
+
+function formatDependencyConflicts(conflicts, rows) {
+  const labelFor = key => {
+    const found = findRowEntry(rows, key)
+    return found === undefined ? key.split('|')[0] : rowLabel(found.row)
+  }
+  return conflicts.map(conflict => {
+    const dependent = labelFor(conflict.dependentKey)
+    const provider = labelFor(conflict.providerKey)
+    return conflict.providerPresent
+      ? `「${dependent}」仍启用，但它需要的「${provider}」已停用`
+      : `「${dependent}」仍启用，但预设中缺少它需要的「${provider}」`
+  }).join('；')
 }
 
 function findRows(rows, predicate) {
@@ -689,6 +704,10 @@ function CatalogLeaf({
   const present = current !== undefined
   const state = present ? evaluateCondition(current.row.disabled, env) : { known: true, disabled: false }
   const conditional = present && !state.known
+  const conditionText = isJsExpr(node.row.disabled)
+    ? node.row.disabled.__jsExpr
+    : present && isJsExpr(current.row.disabled) ? current.row.disabled.__jsExpr : ''
+  const conditionLocked = conditionText.length > 0
   const checked = present && state.known && !state.disabled
   const label = rowLabel(node.row)
   const description = rowDescription(node.row)
@@ -700,8 +719,8 @@ function CatalogLeaf({
         <LeafCheckbox
           checked={checked}
           indeterminate={conditional}
-          disabled={saving}
-          label={`${checked ? '停用' : '启用'} ${label}`}
+          disabled={saving || conditionLocked}
+          label={conditionLocked ? `${label}（由宿主条件控制，不能直接开关）` : `${checked ? '停用' : '启用'} ${label}`}
           onChange={event => { onToggle(node, ancestors, event.target.checked) }}
         />
         <div className="ps-tree-text">
@@ -710,6 +729,9 @@ function CatalogLeaf({
             {!present ? <span className="ps-badge">未添加</span> : null}
             {present && state.known && state.disabled ? <span className="ps-badge">已停用</span> : null}
             {conditional ? <span className="ps-badge ps-badge-warn" title={state.condition}>条件启用</span> : null}
+            {conditionLocked && !conditional
+              ? <span className="ps-badge ps-badge-warn" title={conditionText}>条件限制</span>
+              : null}
             {typeof node.row.name === 'string' && node.row.name.includes('tool-registry-')
               ? <span className="ps-badge ps-badge-warn">工具根</span>
               : null}
@@ -818,6 +840,8 @@ function ExtraLeaf({
 }) {
   const state = evaluateCondition(leaf.row.disabled, env)
   const conditional = !state.known
+  const conditionText = isJsExpr(leaf.row.disabled) ? leaf.row.disabled.__jsExpr : ''
+  const conditionLocked = conditionText.length > 0
   const checked = state.known && !state.disabled
   const label = rowLabel(leaf.row)
   const description = rowDescription(leaf.row)
@@ -828,8 +852,8 @@ function ExtraLeaf({
         <LeafCheckbox
           checked={checked}
           indeterminate={conditional}
-          disabled={saving}
-          label={`${checked ? '停用' : '启用'} ${label}`}
+          disabled={saving || conditionLocked}
+          label={conditionLocked ? `${label}（由宿主条件控制，不能直接开关）` : `${checked ? '停用' : '启用'} ${label}`}
           onChange={event => { onToggle(leaf, event.target.checked) }}
         />
         <div className="ps-tree-text">
@@ -837,6 +861,9 @@ function ExtraLeaf({
             <span className="ps-tree-label">{label}</span>
             <span className="ps-badge">当前预设独有</span>
             {conditional ? <span className="ps-badge ps-badge-warn" title={state.condition}>条件启用</span> : null}
+            {conditionLocked && !conditional
+              ? <span className="ps-badge ps-badge-warn" title={conditionText}>条件限制</span>
+              : null}
           </div>
           <div className="ps-tree-meta">
             <code>{leaf.row.name}</code>{typeof leaf.row.id === 'string' && leaf.row.id.length > 0 ? ` · ${leaf.row.id}` : ''}
@@ -1028,6 +1055,7 @@ function PresetConsoleSection() {
   const env = {
     platform: state?.platform ?? '',
     hasProfileContext: state?.hasProfileContext !== false,
+    services: state?.services ?? {},
   }
   const currentRow = useMemo(
     () => (draft === null ? undefined : roster.find(row => row.id === draft.id)),
@@ -1037,7 +1065,7 @@ function PresetConsoleSection() {
     if (draft === null) return ''
     if (!isNew && typeof draft.id === 'string' && draft.id.length > 0) return draft.id
     const base = typeof draft.base === 'string' ? draft.base : ''
-    return base.length === 0 || base === FULL_TEMPLATE_ID ? 'standard' : base
+    return base.length === 0 ? FULL_TEMPLATE_ID : base
   }, [draft, isNew])
   const deniedToolSet = useMemo(
     () => new Set(safeToolFilter(draft?.toolFilter).deny),
@@ -1396,6 +1424,11 @@ function PresetConsoleSection() {
       validatePlugins(plugins)
     } catch (caught) {
       setError(messageOf(caught))
+      return
+    }
+    const dependencyConflicts = findDependencyConflicts(plugins, env)
+    if (dependencyConflicts.length > 0) {
+      setError(`依赖冲突：${formatDependencyConflicts(dependencyConflicts, plugins)}。请启用/加入依赖行，或停用依赖它的行后再保存。`)
       return
     }
     setSaving(true)
@@ -1815,7 +1848,7 @@ function PresetConsoleSection() {
                             <span>当前预设已包含：{catalogPresentCount} 个</span>
                             {inventoryLoading ? <span>正在刷新…</span> : null}
                           </div>
-                          <p className="ps-hint">分组行只作结构，实际开关在每个工具/插件行上。标准终端与持久终端工具注册同名工具，原生/PTC 工具根互斥：勾选其中一项会自动停用另一项；缺失分组首次加入时会带上组内服务和成员。</p>
+                          <p className="ps-hint">分组行只作结构，实际开关在每个工具/插件行上。标准终端与持久终端工具注册同名工具，原生/PTC 工具根互斥：勾选其中一项会自动停用另一项；缺失分组首次加入时会带上组内服务和成员。带 <code>!!js</code> 平台/宿主条件的行由环境自动决定，不能通过复选框强制开关；需要改条件时用 JSON 源码编辑。</p>
                           <div className="ps-tree ps-catalog-tree">
                             <CatalogTree
                               nodes={inventory.catalog.tree}
@@ -1861,10 +1894,10 @@ function PresetConsoleSection() {
                     <div className="ps-section-head">
                       <h3 className="ps-section-title">逐个工具（深度配置）</h3>
                       <p className="ps-section-desc">
-                        读取 {toolTargetId === 'standard' ? '标准模板' : `预设「${toolTargetId}」`} 中模型可见的工具及其参数；每个工具显示中文名称、中文用途和原始工具说明。取消勾选只会把这个工具名加入预设的屏蔽列表；插件行仍然加载，但模型看不到这个工具。保存后对新会话生效。
+                        读取 {toolTargetId === FULL_TEMPLATE_ID ? '全量基础（虚拟模板，保存后读取实际工具表）' : toolTargetId === 'standard' ? '标准模板' : `预设「${toolTargetId}」`} 中模型可见的工具及其参数；每个工具显示中文名称、中文用途和原始工具说明。取消勾选只会把这个工具名加入预设的屏蔽列表；插件行仍然加载，但模型看不到这个工具。保存后对新会话生效。
                       </p>
                     </div>
-                    <p className="ps-hint">当前列表 {toolDetail.items.length} 个工具，已屏蔽 {deniedTools.length} 个。工具明细反映当前已保存的预设（新预设反映模板）；修改插件行或行配置后，请先保存，再点「刷新工具明细」。独立注册的系统提示段落不会随工具屏蔽一起删除。</p>
+                    <p className="ps-hint">当前列表 {toolDetail.items.length} 个工具，已屏蔽 {deniedTools.length} 个。工具明细反映当前已保存的预设；新建预设使用所选模板。全量基础是虚拟模板，保存前没有独立作用域，保存后再点「刷新工具明细」读取真实工具表。修改插件行或行配置后，请先保存，再刷新。独立注册的系统提示段落不会随工具屏蔽一起删除。</p>
                     {toolDetail.note ? <Banner tone="warning">{toolDetail.note}</Banner> : null}
                     {toolDetail.status === 'loading' ? <p className="ps-loading">正在读取预设可见工具…</p> : null}
                     {toolDetail.status === 'error'
@@ -1949,7 +1982,7 @@ function PresetConsoleSection() {
                     {toolDetail.status === 'ready' && toolDetail.items.length > 0 && visibleToolItems.length === 0
                       ? <p className="ps-note">没有匹配的工具。</p>
                       : null}
-                    {toolDetail.status === 'ready' && toolDetail.items.length === 0
+                    {toolDetail.status === 'ready' && toolDetail.items.length === 0 && toolDetail.note.length === 0
                       ? <p className="ps-note">当前作用域没有返回可见工具。</p>
                       : null}
                     <div className="ps-skill-add">

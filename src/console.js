@@ -15,7 +15,7 @@ import {
   parseEntryListYaml, stableStringify, validateSpec,
 } from './spec.js'
 import { buildCatalog, countCatalog } from './catalog.js'
-import { fullRowFromCatalog, isRecord, withToolFilterRow } from './rows.js'
+import { findDependencyConflicts, fullRowFromCatalog, isRecord, withToolFilterRow } from './rows.js'
 import { describeConfigFields, summarizeToolParameters } from './descriptors.js'
 
 const STORE_VERSION = 1
@@ -212,6 +212,21 @@ export class PresetConsole {
     return this.ctx.agentPresets.list()
   }
 
+  hostServices() {
+    const available = name => {
+      try {
+        return this.ctx.get(name) !== undefined
+      } catch {
+        return false
+      }
+    }
+    return {
+      terminals: available('terminals'),
+      workflowEngine: available('workflowEngine'),
+      compaction: available('compaction'),
+    }
+  }
+
   async state() {
     await this.init()
     await this.queue
@@ -240,6 +255,7 @@ export class PresetConsole {
     return {
       platform: process.platform,
       hasProfileContext: this.ctx.get('profileContext') !== undefined,
+      services: this.hostServices(),
       presets,
       roster,
       fileErrors: [...this.fileErrors],
@@ -316,7 +332,15 @@ export class PresetConsole {
     await this.init()
     await this.queue
     const requested = typeof id === 'string' ? id.trim() : ''
-    const target = requested === FULL_TEMPLATE_ID ? 'standard' : requested.length > 0 ? requested : undefined
+    if (requested === FULL_TEMPLATE_ID) {
+      return {
+        id: FULL_TEMPLATE_ID,
+        scopeId: null,
+        items: [],
+        note: '全量基础是尚未保存的虚拟模板，没有可读取的独立预设作用域；请先保存预设，再点「刷新工具明细」读取实际工具表。',
+      }
+    }
+    const target = requested.length > 0 ? requested : undefined
     const tools = this.ctx.get('tools')
     if (tools === undefined || typeof tools.getAll !== 'function') {
       throw new PresetConsoleError(503, '宿主没有 tools 服务，无法读取工具明细')
@@ -591,6 +615,23 @@ export class PresetConsole {
         spec = validateSpec(rawSpec)
       } catch (error) {
         throw new PresetConsoleError(400, messageOf(error))
+      }
+      const conflicts = findDependencyConflicts(spec.plugins, {
+        platform: process.platform,
+        hasProfileContext: this.ctx.get('profileContext') !== undefined,
+        services: this.hostServices(),
+      })
+      if (conflicts.length > 0) {
+        const detail = conflicts
+          .map(conflict => {
+            const dependent = conflict.dependentKey.split('|')[0]
+            const provider = conflict.providerKey.split('|')[0]
+            return conflict.providerPresent
+              ? `「${dependent}」需要「${provider}」，但「${provider}」已停用`
+              : `「${dependent}」需要「${provider}」，但预设中没有启用它`
+          })
+          .join('；')
+        throw new PresetConsoleError(422, `依赖冲突：${detail}。请启用/加入依赖行，或停用依赖它的行。`)
       }
       const existing = this.specs.find(candidate => candidate.id === spec.id)
       if (create) {
