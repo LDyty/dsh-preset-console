@@ -147,6 +147,27 @@ test('condition evaluation covers the shipped conditional rows', () => {
   assert.equal(evaluateCondition({ __jsExpr: 'other()' }, env).known, false)
 })
 
+test('catalog drops empty legacy groups while keeping groups with new children', () => {
+  const subagent = { id: 'tool-subagent', name: '@deepseek-ai/dsh-tool-subagent' }
+  const workflow = { id: 'tool-workflow', name: '@deepseek-ai/dsh-tool-workflow' }
+  const standard = { id: 'standard', plugins: [subagent] }
+  const legacy = {
+    id: 'legacy',
+    plugins: [
+      group('delegation', [subagent, workflow]),
+      group('duplicate-only', [subagent]),
+    ],
+  }
+  const catalog = buildCatalog([legacy, standard])
+  assert.deepEqual(catalog.tree.map(node => node.key), [
+    rowKey(subagent),
+    'delegation|cordis:group',
+  ])
+  const delegation = catalog.tree.find(node => node.key === 'delegation|cordis:group')
+  assert.deepEqual(delegation.children.map(node => node.key), [rowKey(workflow)])
+  assert.equal(catalog.tree.some(node => node.key === 'duplicate-only|cordis:group'), false)
+})
+
 test('catalog merges all preset families without duplicates', () => {
   const standard = {
     id: 'standard',

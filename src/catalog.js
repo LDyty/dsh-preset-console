@@ -47,6 +47,26 @@ function mergeRows(rows, target, source, seen, warnings) {
 }
 
 /**
+ * Drop groups that contributed no new rows because all their children already
+ * appear elsewhere in the catalog.
+ * @param {unknown[]} nodes Catalog nodes.
+ * @returns {unknown[]} Nodes without empty groups.
+ */
+function pruneEmptyGroups(nodes) {
+  const next = []
+  for (const node of nodes) {
+    if (node.group !== true) {
+      next.push(node)
+      continue
+    }
+    const children = pruneEmptyGroups(node.children)
+    if (children.length === 0) continue
+    next.push(children.length === node.children.length ? node : { ...node, children })
+  }
+  return next
+}
+
+/**
  * Merge all preset documents into one catalog tree.
  * @param {{id:string, plugins:unknown[]}[]} documents Preset definitions.
  * @returns {{tree:unknown[], warnings:string[]}} Catalog and merge diagnostics.
@@ -60,7 +80,7 @@ export function buildCatalog(documents) {
   for (const document of ordered) {
     mergeRows(document.plugins, tree, document.id, seen, warnings)
   }
-  return { tree, warnings }
+  return { tree: pruneEmptyGroups(tree), warnings }
 }
 
 /** Count leaf and group nodes in a catalog tree. */
