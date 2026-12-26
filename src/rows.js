@@ -11,6 +11,10 @@ export const TOOL_FILTER_ROW_ID = 'preset-console-tool-filter'
 export const TOOL_FILTER_ROW_NAME = 'dsh-preset-console/tool-filter'
 /** PTC program transport name that tools.restrict() forbids naming. */
 export const TOOL_FILTER_RESERVED_TOOL = 'run_code'
+/** Model tool names owned by the Computer Use provider. */
+export const CUA_TOOL_NAMES = ['cua', 'cua_run_code']
+/** Runtime skill paired with the Computer Use tools. */
+export const CUA_SKILL_NAME = 'computer-use'
 
 /** Known service dependencies among preset rows. A provider row mounts the service its dependents inject. */
 const DEPENDENCY_RULES = [
@@ -70,6 +74,16 @@ export function normalizeToolFilter(value) {
     deny.push(name)
   }
   return { deny: [...new Set(deny)].sort() }
+}
+
+/**
+ * Whether a preset's tool filter disables Computer Use.
+ * @param {unknown} value Candidate `{ deny: string[] }` value.
+ * @returns {boolean} True when either CUA model tool is denied.
+ */
+export function isCuaDisabled(value) {
+  const { deny } = normalizeToolFilter(value)
+  return CUA_TOOL_NAMES.some(name => deny.includes(name))
 }
 
 /**

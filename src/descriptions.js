@@ -138,7 +138,7 @@ const TOOL_ENTRIES = {
   team_task_get: ['读取团队任务', '读取一个团队任务的详情。'],
   team_task_list: ['列出团队任务', '列出当前团队的团队任务。'],
   team_task_update: ['更新团队任务', '更新团队任务的状态、负责人或内容。'],
-  cua_run_code: ['CUA 运行时', '在 Agent 创建时注册的电脑/浏览器操作工具，用于观察和操作桌面应用。'],
+  cua_run_code: ['电脑操作（CUA）', '在 Agent 创建时注册的桌面操作工具，用于观察和操作本机应用；屏蔽时同时隐藏 computer-use 技能。'],
 }
 
 /** Tool name → Chinese label and explanation. */

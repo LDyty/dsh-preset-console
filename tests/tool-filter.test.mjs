@@ -34,6 +34,7 @@ function harness() {
   }
   const makeAgent = (id, currentPreset) => {
     const calls = []
+    const guardCalls = []
     const agent = {
       id,
       ctx: {
@@ -43,11 +44,15 @@ function harness() {
             calls.push(filter)
             return () => { calls.push('dispose') }
           },
+          guard(guard) {
+            guardCalls.push(guard)
+            return () => { calls.push('guard-dispose') }
+          },
         },
       },
     }
     agents.set(id, agent)
-    return { agent, calls }
+    return { agent, calls, guardCalls }
   }
   return { ctx, emit, makeAgent, cleanups, setCurrent(value) { currentPreset = value } }
 }
@@ -108,4 +113,17 @@ test('tool filter exposes the plugin name and accepts empty filters', () => {
   const h = harness()
   ToolFilter.apply(h.ctx, { presetId: 'mine', deny: [] })
   assert.equal(h.cleanups.length, 0)
+})
+
+test('CUA denial adds an execution guard and drops it with the preset', () => {
+  const h = harness()
+  ToolFilter.apply(h.ctx, { presetId: 'mine', deny: ['cua_run_code', 'read'] })
+  const { agent, calls, guardCalls } = h.makeAgent('a1', 'mine')
+  h.emit('agent/created', { agent })
+  assert.deepEqual(calls, [{ deny: ['cua_run_code', 'read'] }])
+  assert.equal(guardCalls.length, 1)
+  assert.match(guardCalls[0]({ name: 'cua_run_code' }), /CUA/u)
+  assert.equal(guardCalls[0]({ name: 'read' }), undefined)
+  h.cleanups[0]()
+  assert.deepEqual(calls, [{ deny: ['cua_run_code', 'read'] }, 'dispose', 'guard-dispose'])
 })

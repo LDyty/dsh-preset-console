@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PresetConsole, PresetConsoleError } from '../src/console.js'
+import { getExcludedSkills } from '../src/spec.js'
 
 const STANDARD = `- id: persona
   name: '@deepseek-ai/dsh-persona'
@@ -107,10 +108,14 @@ async function fixture(t) {
       if (name === 'tools') return hostTools
       if (name === 'loader') return loader
       if (name === 'systemPrompt') return systemPrompt
+      if (name === 'cuaInputPreference') return {}
       return undefined
     },
     agentPresets: {
       defaultId: 'standard',
+      composedPreset(ctx) {
+        return ctx?.currentPreset ?? 'standard'
+      },
       async list() {
         return [...roster.values()].map(entry => ({
           id: entry.id,
@@ -350,6 +355,33 @@ test('tools() lists preset-visible tools with provenance and parameter rows', as
   assert.match(full.note, /保存/u)
   assert.equal(f.scopeDisposed, before + 1)
   await assert.rejects(() => presetConsole.tools('missing'), error => error instanceof PresetConsoleError && error.status === 404)
+})
+
+test('managed presets expose the CUA runtime tool and denying it hides computer-use', async (t) => {
+  const f = await fixture(t)
+  const presetConsole = new PresetConsole(f.ctx)
+  await presetConsole.init()
+  const plugins = [
+    { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: 'x' } },
+    { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill', config: { excludedSkills: ['alpha'] } },
+  ]
+  await presetConsole.addOrUpdate(spec('cua-test', { plugins }), true)
+  const result = await presetConsole.tools('cua-test')
+  const cua = result.items.find(item => item.name === 'cua_run_code')
+  assert.ok(cua)
+  assert.equal(cua.runtime, true)
+  assert.equal(cua.source, 'host')
+
+  const agent = { ctx: { currentPreset: 'cua-test' } }
+  assert.equal(presetConsole.deniesAgentTool(agent, 'cua_run_code'), false)
+  await presetConsole.addOrUpdate(spec('cua-test', {
+    plugins,
+    toolFilter: { deny: ['cua_run_code'] },
+  }), false)
+  assert.equal(presetConsole.deniesAgentTool(agent, 'cua_run_code'), true)
+  assert.equal(presetConsole.deniesAgentTool(agent, 'job_output'), false)
+  const definition = f.registered[f.registered.length - 1]
+  assert.deepEqual(getExcludedSkills(definition.plugins), ['alpha', 'computer-use'])
 })
 
 test('pluginSchema() reads Config fields without running validators', async (t) => {

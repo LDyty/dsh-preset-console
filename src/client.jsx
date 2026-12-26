@@ -8,8 +8,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { STYLE } from './client-style.js'
 import {
-  cloneValue, disableLeaf, enableCatalogLeaf, enableLeaf, evaluateCondition, findDependencyConflicts, findRowEntry,
-  isJsExpr, isRecord,
+  cloneValue, CUA_SKILL_NAME, disableLeaf, enableCatalogLeaf, enableLeaf, evaluateCondition, findDependencyConflicts,
+  findRowEntry, isCuaDisabled, isJsExpr, isRecord,
   isReservedRow, normalizeGroups, normalizeToolFilter, rowKey, TOOL_FILTER_RESERVED_TOOL, walkRows,
 } from './rows.js'
 import { rowDescription, toolDescription, toolLabel } from './descriptions.js'
@@ -1071,6 +1071,7 @@ function PresetConsoleSection() {
     () => new Set(safeToolFilter(draft?.toolFilter).deny),
     [draft?.toolFilter],
   )
+  const cuaDisabled = useMemo(() => isCuaDisabled(draft?.toolFilter), [draft?.toolFilter])
   const dirty = mode === 'edit' && draft !== null && (isNew || original === null || draftKey(draft) !== draftKey(original))
   const hasSkillTool = draft !== null && findSkillRows(draft.plugins).length > 0
   const catalog = inventory?.catalog ?? null
@@ -1316,6 +1317,7 @@ function PresetConsoleSection() {
   }
 
   const toggleSkill = (name, allowed) => {
+    if (allowed && cuaDisabled && name === CUA_SKILL_NAME) return
     setDraft(current => {
       if (current === null) return current
       const excluded = getExcludedSkills(current.plugins)
@@ -1515,9 +1517,12 @@ function PresetConsoleSection() {
   }
 
   const excludedSkills = draft === null ? new Set() : getExcludedSkills(draft.plugins)
+  const effectiveExcludedSkills = cuaDisabled
+    ? new Set([...excludedSkills, CUA_SKILL_NAME])
+    : excludedSkills
   const skillItems = skills.items.map(item => ({ ...item, manual: false }))
   const skillNames = new Set(skillItems.map(item => item.name))
-  for (const name of excludedSkills) {
+  for (const name of effectiveExcludedSkills) {
     if (!skillNames.has(name)) skillItems.push({ name, description: '当前模板的技能清单没有返回这个名称。', source: 'manual', manual: true })
   }
   const visibleSkills = skillItems.filter(item => {
@@ -1894,10 +1899,10 @@ function PresetConsoleSection() {
                     <div className="ps-section-head">
                       <h3 className="ps-section-title">逐个工具（深度配置）</h3>
                       <p className="ps-section-desc">
-                        读取 {toolTargetId === FULL_TEMPLATE_ID ? '全量基础（虚拟模板，保存后读取实际工具表）' : toolTargetId === 'standard' ? '标准模板' : `预设「${toolTargetId}」`} 中模型可见的工具及其参数；每个工具显示中文名称、中文用途和原始工具说明。取消勾选只会把这个工具名加入预设的屏蔽列表；插件行仍然加载，但模型看不到这个工具。保存后对新会话生效。
+                        读取 {toolTargetId === FULL_TEMPLATE_ID ? '全量基础（虚拟模板，保存后读取实际工具表）' : toolTargetId === 'standard' ? '标准模板' : `预设「${toolTargetId}」`} 中模型可见的工具及其参数；每个工具显示中文名称、中文用途和原始工具说明。取消勾选会把工具名加入预设的屏蔽列表；普通插件行仍然加载，只是模型看不到该工具。保存后对新会话生效。
                       </p>
                     </div>
-                    <p className="ps-hint">当前列表 {toolDetail.items.length} 个工具，已屏蔽 {deniedTools.length} 个。工具明细反映当前已保存的预设；新建预设使用所选模板。全量基础是虚拟模板，保存前没有独立作用域，保存后再点「刷新工具明细」读取真实工具表。修改插件行或行配置后，请先保存，再刷新。独立注册的系统提示段落不会随工具屏蔽一起删除。</p>
+                    <p className="ps-hint">当前列表 {toolDetail.items.length} 个工具，已屏蔽 {deniedTools.length} 个。工具明细反映当前已保存的预设；新建预设使用所选模板。全量基础是虚拟模板，保存前没有独立作用域，保存后再点「刷新工具明细」读取真实工具表。修改插件行或行配置后，请先保存，再刷新。普通插件独立注册的系统提示段落不会随工具屏蔽一起删除；宿主 CUA 会按预设跳过电脑操作工具及其 CUA 提示段，并自动隐藏 computer-use 技能。</p>
                     {toolDetail.note ? <Banner tone="warning">{toolDetail.note}</Banner> : null}
                     {toolDetail.status === 'loading' ? <p className="ps-loading">正在读取预设可见工具…</p> : null}
                     {toolDetail.status === 'error'
@@ -1922,7 +1927,7 @@ function PresetConsoleSection() {
                     {(inventory?.runtimeTools?.length ?? 0) > 0
                       ? (
                         <p className="ps-hint">
-                          运行时工具 {inventory.runtimeTools.map(tool => tool.name).join('、')} 由 Agent 创建时注册，不能按预设屏蔽。
+                          运行时工具 {inventory.runtimeTools.map(tool => tool.name).join('、')} 由 Agent 创建时注册；cua_run_code 可在上方按预设屏蔽，屏蔽后该预设不会创建 CUA 工具。
                         </p>
                       )
                       : null}
@@ -1945,7 +1950,7 @@ function PresetConsoleSection() {
                                 <div className="ps-tree-text">
                                   <div className="ps-tree-title">
                                     <span className="ps-tree-label">{toolLabel(tool.name)}</span>
-                                    <span className="ps-badge">{tool.source === 'host' ? '宿主/全局' : '预设作用域'}</span>
+                                    <span className="ps-badge">{tool.runtime ? '运行时' : tool.source === 'host' ? '宿主/全局' : '预设作用域'}</span>
                                     {denied ? <span className="ps-badge ps-badge-warn">已屏蔽</span> : null}
                                     {protectedTool ? <span className="ps-badge ps-badge-warn">PTC 入口，不可屏蔽</span> : null}
                                   </div>
@@ -1962,7 +1967,9 @@ function PresetConsoleSection() {
                                         ))}
                                       </div>
                                     )
-                                    : <div className="ps-hint">无参数</div>}
+                                    : tool.runtime
+                                      ? <div className="ps-hint">运行时工具，参数与工具定义由宿主提供者按 Agent 注册。</div>
+                                      : <div className="ps-hint">无参数</div>}
                                   {tool.parameters
                                     ? (
                                       <details className="ps-details ps-tool-schema">
@@ -2025,13 +2032,13 @@ function PresetConsoleSection() {
                         </div>
                       )
                       : null}
-                    <p className="ps-hint">保存时，如果屏蔽列表非空，会自动追加一条 <code>preset-console-tool-filter</code> 行；它只对之后新建、使用该预设的 Agent 生效。已经开始的会话不会回写。屏蔽工具不会删除插件独立注册的提示段落。</p>
+                    <p className="ps-hint">保存时，如果屏蔽列表非空，会自动追加一条 <code>preset-console-tool-filter</code> 行；它只对之后新建、使用该预设的 Agent 生效。已经开始的会话不会回写。屏蔽普通工具不会删除插件独立注册的提示段落；屏蔽 cua_run_code 时宿主 CUA 不会为该预设注册电脑操作工具，computer-use 技能也会一起隐藏。</p>
                   </div>
 
                   <div className="ps-panel">
                     <div className="ps-section-head">
                       <h3 className="ps-section-title">宿主常驻（所有预设共享）</h3>
-                      <p className="ps-section-desc">这些插件和工具来自 profile 的 link/npm 安装或宿主运行时，全局生效，不属于某个预设，不能在这个页面按预设卸载。宿主工具可以在上方「逐个工具」里按预设屏蔽；cua_run_code 等 Agent 创建时注册的运行时工具不能按预设屏蔽。forget（旧版为 compress）、文件认领和公共黑板等就在这里。</p>
+                      <p className="ps-section-desc">这些插件和工具来自 profile 的 link/npm 安装或宿主运行时，全局生效，不属于某个预设，不能在这个页面按预设卸载。宿主工具可以在上方「逐个工具」里按预设屏蔽；cua_run_code 也可按预设屏蔽，宿主 CUA 会跳过该预设的注册。forget（旧版为 compress）、文件认领和公共黑板等就在这里。</p>
                     </div>
                     {inventory === null
                       ? <p className="ps-loading">正在读取宿主插件与工具…</p>
@@ -2064,38 +2071,62 @@ function PresetConsoleSection() {
                           {((inventory.hostTools?.items?.length ?? 0) + (inventory.runtimeTools?.length ?? 0)) > 0
                             ? (
                               <div className="ps-host-section">
-                                <h4 className="ps-subhead">宿主 / 运行时工具（全局注册）</h4>
-                                <p className="ps-hint">这些工具由宿主插件或运行时注册；宿主工具可在上方「逐个工具」里按预设屏蔽，插件本身仍由 profile 全局加载。其中 team_task_* 等可能只在特定模式下出现。forget（旧版为 compress）来自 dsh-context-forgetting（原 dsh-context-decay），文件认领工具来自 dsh-file-claim。</p>
+                                <h4 className="ps-subhead">宿主 / 运行时工具（全局注册，可按预设屏蔽）</h4>
+                                <p className="ps-hint">这些工具由宿主插件或运行时注册。勾选表示当前预设允许模型使用；取消勾选会把工具名加入当前预设的 <code>toolFilter.deny</code>，插件本身仍由 profile 全局加载，不影响其他预设。保存后对新建 Agent 生效。cua_run_code 由 CUA 在 Agent 创建时注册，屏蔽后该预设的 Agent 不再获得电脑操作工具，computer-use 技能会随之一并隐藏。其中 team_task_* 等可能只在特定模式下出现。forget（旧版为 compress）来自 dsh-context-forgetting（原 dsh-context-decay），文件认领工具来自 dsh-file-claim。</p>
                                 <div className="ps-host-tools">
-                                  {(inventory.hostTools?.items ?? []).map(tool => (
-                                    <div key={tool.name} className="ps-host-tool-row">
-                                      <input className="ps-checkbox" type="checkbox" checked disabled onChange={() => {}} aria-label={`${tool.name} 宿主注册`} />
-                                      <div className="ps-tree-text">
-                                        <div className="ps-tree-title">
-                                          <span className="ps-tree-label">{toolLabel(tool.name)}</span>
-                                          {HOST_TOOL_SOURCES[tool.name] !== undefined
-                                            ? <span className="ps-badge">{HOST_TOOL_SOURCES[tool.name]}</span>
-                                            : <span className="ps-badge">宿主工具</span>}
+                                  {(inventory.hostTools?.items ?? []).map(tool => {
+                                    const denied = deniedToolSet.has(tool.name)
+                                    const protectedTool = tool.name === TOOL_FILTER_RESERVED_TOOL
+                                    return (
+                                      <div key={tool.name} className="ps-host-tool-row">
+                                        <input
+                                          className="ps-checkbox"
+                                          type="checkbox"
+                                          checked={!denied}
+                                          disabled={saving || protectedTool}
+                                          aria-label={`${denied ? '允许' : '屏蔽'} ${tool.name}（当前预设）`}
+                                          onChange={event => { toggleDeniedTool(tool.name, event.target.checked) }}
+                                        />
+                                        <div className="ps-tree-text">
+                                          <div className="ps-tree-title">
+                                            <span className="ps-tree-label">{toolLabel(tool.name)}</span>
+                                            {HOST_TOOL_SOURCES[tool.name] !== undefined
+                                              ? <span className="ps-badge">{HOST_TOOL_SOURCES[tool.name]}</span>
+                                              : <span className="ps-badge">宿主工具</span>}
+                                            {denied ? <span className="ps-badge ps-badge-warn">当前预设已屏蔽</span> : null}
+                                            {protectedTool ? <span className="ps-badge ps-badge-warn">PTC 入口，不可屏蔽</span> : null}
+                                          </div>
+                                          <div className="ps-host-meta"><code>{tool.name}</code></div>
+                                          <ToolCopy name={tool.name} description={tool.description} />
                                         </div>
-                                        <div className="ps-host-meta"><code>{tool.name}</code></div>
-                                        <ToolCopy name={tool.name} description={tool.description} />
                                       </div>
-                                    </div>
-                                  ))}
-                                  {(inventory.runtimeTools ?? []).map(tool => (
-                                    <div key={tool.name} className="ps-host-tool-row">
-                                      <input className="ps-checkbox" type="checkbox" checked disabled onChange={() => {}} aria-label={`${tool.name} 运行时工具`} />
-                                      <div className="ps-tree-text">
-                                        <div className="ps-tree-title">
-                                          <span className="ps-tree-label">{toolLabel(tool.name)}</span>
-                                          <span className="ps-badge">运行时</span>
-                                          {tool.source ? <span className="ps-badge">{tool.source}</span> : null}
+                                    )
+                                  })}
+                                  {(inventory.runtimeTools ?? []).map(tool => {
+                                    const denied = deniedToolSet.has(tool.name)
+                                    return (
+                                      <div key={tool.name} className="ps-host-tool-row">
+                                        <input
+                                          className="ps-checkbox"
+                                          type="checkbox"
+                                          checked={!denied}
+                                          disabled={saving}
+                                          aria-label={`${denied ? '允许' : '屏蔽'} ${tool.name}（当前预设）`}
+                                          onChange={event => { toggleDeniedTool(tool.name, event.target.checked) }}
+                                        />
+                                        <div className="ps-tree-text">
+                                          <div className="ps-tree-title">
+                                            <span className="ps-tree-label">{toolLabel(tool.name)}</span>
+                                            <span className="ps-badge">运行时</span>
+                                            {tool.source ? <span className="ps-badge">{tool.source}</span> : null}
+                                            {denied ? <span className="ps-badge ps-badge-warn">当前预设已屏蔽</span> : null}
+                                          </div>
+                                          <div className="ps-host-meta"><code>{tool.name}</code></div>
+                                          <ToolCopy name={tool.name} description={tool.description} />
                                         </div>
-                                        <div className="ps-host-meta"><code>{tool.name}</code></div>
-                                        <ToolCopy name={tool.name} description={tool.description} />
                                       </div>
-                                    </div>
-                                  ))}
+                                    )
+                                  })}
                                 </div>
                               </div>
                             )
@@ -2107,7 +2138,7 @@ function PresetConsoleSection() {
                   <div className="ps-panel">
                     <div className="ps-section-head">
                       <h3 className="ps-section-title">技能</h3>
-                      <p className="ps-section-desc">勾选表示允许模型使用该技能。取消勾选会把技能名写入所有 <code>tool-skill</code> 行的 <code>excludedSkills</code>。这里不修改技能目录本身。</p>
+                      <p className="ps-section-desc">勾选表示允许模型使用该技能。取消勾选会把技能名写入所有 <code>tool-skill</code> 行的 <code>excludedSkills</code>。这里不修改技能目录本身；关闭 CUA 时 <code>computer-use</code> 技能会自动隐藏。</p>
                     </div>
                     {!hasSkillTool
                       ? <p className="ps-note">当前组合没有 <code>tool-skill</code> 行。可以先在「工具与插件」中查看技能相关行，或使用 JSON 源码添加。</p>
@@ -2140,25 +2171,29 @@ function PresetConsoleSection() {
                               <div className="ps-skill-list">
                                 {visibleSkills.length === 0
                                   ? <p className="ps-note ps-skill-empty">没有匹配的技能。</p>
-                                  : visibleSkills.map(item => (
-                                    <label key={item.name} className="ps-skill">
-                                      <input
-                                        className="ps-checkbox"
-                                        type="checkbox"
-                                        checked={!excludedSkills.has(item.name)}
-                                        onChange={event => { toggleSkill(item.name, event.target.checked) }}
-                                        disabled={saving}
-                                      />
-                                      <span className="ps-skill-main">
-                                        <span className="ps-skill-name">{item.name}</span>
-                                        {item.description ? <span className="ps-skill-desc">{item.description}</span> : null}
-                                        <span className="ps-skill-meta">
-                                          {SKILL_SOURCE_LABELS[item.source] ?? item.source}{item.provider ? ` · ${item.provider}` : ''}
-                                          {item.manual ? ' · 手动/模板原有' : ''}
+                                  : visibleSkills.map(item => {
+                                    const cuaLocked = cuaDisabled && item.name === CUA_SKILL_NAME
+                                    return (
+                                      <label key={item.name} className="ps-skill">
+                                        <input
+                                          className="ps-checkbox"
+                                          type="checkbox"
+                                          checked={!effectiveExcludedSkills.has(item.name)}
+                                          onChange={event => { toggleSkill(item.name, event.target.checked) }}
+                                          disabled={saving || cuaLocked}
+                                        />
+                                        <span className="ps-skill-main">
+                                          <span className="ps-skill-name">{item.name}</span>
+                                          {item.description ? <span className="ps-skill-desc">{item.description}</span> : null}
+                                          <span className="ps-skill-meta">
+                                            {SKILL_SOURCE_LABELS[item.source] ?? item.source}{item.provider ? ` · ${item.provider}` : ''}
+                                            {item.manual ? ' · 手动/模板原有' : ''}
+                                            {cuaLocked ? <span className="ps-badge ps-badge-warn">随 CUA 关闭</span> : null}
+                                          </span>
                                         </span>
-                                      </span>
-                                    </label>
-                                  ))}
+                                      </label>
+                                    )
+                                  })}
                               </div>
                             )
                             : null}
@@ -2174,7 +2209,7 @@ function PresetConsoleSection() {
                             />
                             <button type="button" className="ps-button ps-button-outline ps-button-sm" onClick={addManualSkill} disabled={saving || manualSkill.trim().length === 0}>屏蔽</button>
                           </div>
-                          <p className="ps-hint">技能清单按当前模板读取；工作目录特有的技能可能不在列表里，可以手动输入。</p>
+                          <p className="ps-hint">技能清单按当前模板读取；工作目录特有的技能可能不在列表里，可以手动输入。关闭 CUA 时，computer-use 会随电脑操作工具一起隐藏。</p>
                         </>
                       )}
                   </div>

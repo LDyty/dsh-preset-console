@@ -7,7 +7,7 @@
  * 不卸载插件，也不会删除插件独立注册的系统提示段落。
  */
 
-import { normalizeToolFilter } from './rows.js'
+import { CUA_TOOL_NAMES, normalizeToolFilter } from './rows.js'
 
 export const name = 'preset-console-tool-filter'
 export const inject = ['tools']
@@ -26,6 +26,7 @@ export function apply(ctx, config) {
   }
   if (deny.length === 0) return
   const presetId = typeof config?.presetId === 'string' && config.presetId.length > 0 ? config.presetId : undefined
+  const cuaDenied = CUA_TOOL_NAMES.some(name => deny.includes(name))
   const masks = new Map()
   let disposed = false
 
@@ -51,21 +52,38 @@ export function apply(ctx, config) {
     }
   }
   const drop = agent => {
-    const dispose = masks.get(agent)
-    if (dispose === undefined) return
+    const disposers = masks.get(agent)
+    if (disposers === undefined) return
     masks.delete(agent)
-    try {
-      dispose()
-    } catch {
-      // The Agent scope may already be unwound; its restriction layer is discarded with it.
+    for (const dispose of disposers) {
+      try {
+        dispose()
+      } catch {
+        // The Agent scope may already be unwound; its restriction layer is discarded with it.
+      }
     }
   }
   const applyTo = agent => {
     if (disposed || masks.has(agent)) return
+    const disposers = []
     try {
-      const dispose = agent.ctx.tools.restrict({ deny })
-      masks.set(agent, dispose)
+      disposers.push(agent.ctx.tools.restrict({ deny }))
+      // CUA tools register on the Agent's own scope, so restrict() cannot hide them. A guard still
+      // blocks execution while the new host CUA provider consults agentToolPolicy and skips registration.
+      if (cuaDenied && typeof agent.ctx.tools.guard === 'function') {
+        disposers.push(agent.ctx.tools.guard(execution => (
+          CUA_TOOL_NAMES.includes(execution.name) ? '电脑操作（CUA）已在此预设中屏蔽。' : undefined
+        )))
+      }
+      masks.set(agent, disposers)
     } catch (error) {
+      for (const dispose of disposers) {
+        try {
+          dispose()
+        } catch {
+          // The Agent scope may already be unwound.
+        }
+      }
       warn(`could not apply tool filter for ${presetId ?? 'preset'}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }

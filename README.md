@@ -15,11 +15,11 @@
 - **服务依赖检查**：已知的服务依赖（`pty` → 终端/持久终端、`workflow-ptc` → `tool-workflow`、`compaction-basic` → `command-compact`）在保存前检查。提供者已在预设中停用、依赖者仍启用且宿主没有提供该服务时，保存会被拒绝并提示具体行，避免保存后才发现预设加载失败。
 - **全量基础模板**：新建预设时默认模板是「全量基础」。它由所有预设的兼容工具合并而成：含标准工具、子代理/工作流、目标、文档、Cordis 自省、最新消息提醒等；不包含互斥的原生/PTC 工具根和持久终端变体。检测到 `dsh-context-forgetting`（原 `dsh-context-decay`）时，官方自动压缩组不加入，保持上下文遗忘插件为唯一自动压缩者。全量基础会把各预设中字面 `disabled: true` 的兼容行改为启用（例如 `tool-plugin-market`），带 `!!js` 条件的行则保留条件。
 - **插件行配置**：每个已包含的插件行都有「编辑行配置」，宿主会读取插件导出的 `Config` schema，按布尔、数字、字符串、枚举字段生成控件；嵌套对象展开为点路径，数组和复杂对象仍可在 JSON 源码里编辑。例如 `dsh-tool-jobs` 的 `allowWait`、`waitTimeoutMs`、`completionDelivery` 都可以直接改，而不必手写 JSON。
-- **逐工具明细与屏蔽**：读取当前模板/已保存预设作用域内模型可见的工具，显示工具名、中文名称、中文用途、来源（宿主/预设）、参数摘要和完整 JSON Schema；原始英文工具说明可展开查看。全量基础是尚未保存的虚拟模板，没有独立作用域，保存前不显示工具表；保存后会读取实际预设作用域，避免用标准模板的工具表误导判断。取消勾选会把工具名写入预设的 `toolFilter.deny`；保存时自动追加一条 `preset-console-tool-filter` 行，在 Agent 创建时通过 `tools.restrict({ deny })` 从模型工具表里隐藏这些工具。也可以手动输入列表之外的工具名；`run_code` 是 PTC 程序入口，不能屏蔽。
-- **宿主常驻面板**：显示 profile 通过 `link:`/npm 安装的宿主插件（如 `dsh-call-session`、`dsh-context-forgetting`、`dsh-file-claim`、`dsh-persona-switcher`、`dsh-save-money`、`dsh-context`），以及宿主工具（`forget`、旧版 `compress`、`claim_*`、`pending_*`、`board_*`、`session_*` 等）和运行时工具（如 CUA 的 `cua_run_code`）。宿主插件本身不能按预设卸载，但宿主工具可以在「逐个工具」里按预设隐藏；`cua_run_code` 等 Agent 创建时注册的运行时工具目前不能按预设屏蔽。
+- **逐工具明细与屏蔽**：读取当前模板/已保存预设作用域内模型可见的工具，显示工具名、中文名称、中文用途、来源（宿主/预设）、参数摘要和完整 JSON Schema；原始英文工具说明可展开查看。全量基础是尚未保存的虚拟模板，没有独立作用域，保存前不显示工具表；保存后会读取实际预设作用域，避免用标准模板的工具表误导判断。取消勾选会把工具名写入预设的 `toolFilter.deny`；保存时自动追加一条 `preset-console-tool-filter` 行，在 Agent 创建时通过 `tools.restrict({ deny })` 从模型工具表里隐藏这些工具。也可以手动输入列表之外的工具名；`run_code` 是 PTC 程序入口，不能屏蔽。用户预设中的宿主 CUA 工具 `cua_run_code` 同样可以勾选关闭：宿主 CUA 会跳过该预设的注册，`computer-use` 技能自动隐藏，旧宿主上则至少由执行前 guard 拒绝调用。
+- **宿主常驻面板**：显示 profile 通过 `link:`/npm 安装的宿主插件（如 `dsh-call-session`、`dsh-context-forgetting`、`dsh-file-claim`、`dsh-persona-switcher`、`dsh-save-money`、`dsh-context`），以及宿主工具（`forget`、旧版 `compress`、`claim_*`、`pending_*`、`board_*`、`session_*` 等）和运行时工具（如 CUA 的 `cua_run_code`）。宿主插件本身不能按预设卸载；宿主/运行时工具列表的复选框可以直接取消勾选，把工具名加入当前预设的 `toolFilter.deny`（等同于在「逐个工具」里屏蔽），只影响当前预设的新会话。`cua_run_code` 的屏蔽会同时关闭电脑操作工具和 `computer-use` 技能。
 - **宿主级系统提示**：显示宿主 system-prompt 的实际段落，包括固定身份句 `You are an AI agent powered by DeepSeek Harness.`（`harness:identity`）；它不属于预设 persona 行，页面里只读显示。
 - **系统提示词**：直接编辑预设 persona 前缀，支持 `{{model}}` 占位符。若模板缺少 persona 行，填写内容后会自动添加。其他系统提示段落通过宿主级只读面板查看。
-- **技能屏蔽**：列出当前模板作用域内可调用的技能，可逐个允许/屏蔽，也可手动输入技能名。技能名写入所有 `tool-skill` 行的 `excludedSkills`。
+- **技能屏蔽**：列出当前模板作用域内可调用的技能，可逐个允许/屏蔽，也可手动输入技能名。技能名写入所有 `tool-skill` 行的 `excludedSkills`。关闭 `cua_run_code` 时 `computer-use` 会随 CUA 工具一起自动隐藏，页面显示“随 CUA 关闭”。
 - **JSON 源码编辑**：显示并编辑完整的 `plugins` 行列表，支持保留 `{"__jsExpr": "..."}` 条件表达式；可做比可视化控件更深层的修改。逐工具屏蔽列表独立保存在预设的 `toolFilter` 中，不在这个 JSON 里；保存时自动生成筛选行。
 - **编辑与删除**：保存后自动出现在原「Agent 预设」页；已保存的自定义预设可再次打开修改。当前新会话默认预设不能删除，需要先在「Agent 预设」页切换默认。
 
@@ -63,7 +63,7 @@
 - 如果数据文件是无效 JSON 或有非法条目，页面会显示错误并禁止写入；请先修复/备份该文件。
 - 技能清单读取当前预设作用域可见的技能，因此可能缺少仅在某工作目录出现的项目技能；可以手动输入技能名，或通过 JSON 源码管理 `excludedSkills`。
 - 「全量基础」是创建时生成的快照，不是动态继承；保存后与其他预设互不影响。它会根据当前 profile 是否提供 `modelMessageDecoration`（`dsh-context-forgetting`，旧名 `dsh-context-decay`）决定是否省略官方自动压缩组。
-- 宿主工具清单来自宿主工具注册表；部分工具（例如 `team_task_*`）可能只在特定模式出现，CUA 的 `cua_run_code` 是按 Agent 创建时注册的运行时工具，页面会单列。宿主工具可以在「逐个工具」里按预设屏蔽；`cua_run_code` 等运行时工具不能按预设屏蔽。
+- 宿主工具清单来自宿主工具注册表；部分工具（例如 `team_task_*`）可能只在特定模式出现，CUA 的 `cua_run_code` 是按 Agent 创建时注册的运行时工具，页面会单列。宿主/运行时工具列表和「逐个工具」都可以按预设屏蔽；屏蔽后，插件的宿主端通过 `agentToolPolicy` 服务告诉支持该接口的宿主 CUA 提供者跳过注册；不支持该接口的旧宿主仍会用执行前 guard 拒绝调用。
 
 ## 安全注意
 
@@ -86,7 +86,7 @@ npm run check
 
 - 可视化页覆盖名称/说明/排序、persona 前缀、插件行启用状态、插件行 `Config` 的常用标量字段、`tool-skill` 的 `excludedSkills` 以及逐工具屏蔽。权限、模型、命令参数、数组/复杂配置和其他系统提示段落仍需要在 JSON 源码或 profile 层调整。
 - 插件行开关作用于整行；逐工具屏蔽只是从模型工具表中隐藏工具，不会卸载插件，也不会删除插件独立注册的系统提示段落（例如 `dsh-tool-jobs` 的后台任务指引）。要彻底移除插件行为，仍需停用对应插件行。
-- 逐工具屏蔽在 Agent 创建时应用，并由 `tools.restrict` 写入 Agent 作用域；`cua_run_code` 等 Agent 创建时注册的运行时工具（在 Agent 自身作用域内注册）不受 `restrict` 影响，不能按预设屏蔽。PTC 工具根下模型直接看到的是 `run_code`，其余工具可用手动工具名屏蔽，但它们不会出现在工具明细列表里。
+- 逐工具屏蔽在 Agent 创建时应用，并由 `tools.restrict` 写入 Agent 作用域。`cua_run_code` 等 Agent 创建时注册的运行时工具在 Agent 自身作用域内注册，不受 `restrict` 影响；本插件改为提供 `agentToolPolicy` 服务，宿主 CUA 在注册工具前查询它，屏蔽时完全不注册 `cua_run_code`/`cua` 及其 CUA 系统提示段，同时在注册定义里加入 `computer-use` 技能排除。旧宿主即使不识别该服务，也仍会安装执行前 guard，调用 CUA 会被拒绝，但工具可能仍出现在模型工具表里。PTC 工具根下模型直接看到的是 `run_code`，其余工具可用手动工具名屏蔽，但它们不会出现在工具明细列表里。
 - 工具明细是当前**已保存**预设或模板的快照；在页面上改了插件行或行配置但尚未保存时，明细可能还是旧的，保存后点「刷新工具明细」即可。全量基础是虚拟模板，保存前不读取工具表；保存后才读取实际预设作用域。宿主工具按预设屏蔽只隐藏模型工具，不卸载宿主插件。
 - 带 `!!js` 条件的插件行在可视化页只读，不能直接改启用状态；需要强制覆盖条件时编辑 JSON 源码。服务依赖检查只覆盖已知的内置依赖组合；未知第三方插件之间的依赖或同名工具冲突仍需自行确认。
 - 逐工具屏蔽绑定到 Agent 创建时的预设 revision。正常切换预设时，旧 revision 的限制会随插件卸载释放，或由 `agent-preset/selected` 事件移除；极少数旧 revision 仍被其他会话保留时，同一预设 ID 的新旧 revision 可能短时同时叠加屏蔽列表。遇到异常时新建会话即可获得当前版本的准确限制。

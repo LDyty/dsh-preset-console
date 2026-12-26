@@ -12,10 +12,13 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
-  parseEntryListYaml, stableStringify, validateSpec,
+  getExcludedSkills, parseEntryListYaml, setExcludedSkills, stableStringify, validateSpec,
 } from './spec.js'
 import { buildCatalog, countCatalog } from './catalog.js'
-import { findDependencyConflicts, fullRowFromCatalog, isRecord, withToolFilterRow } from './rows.js'
+import {
+  CUA_SKILL_NAME, findDependencyConflicts, fullRowFromCatalog, isCuaDisabled, isRecord,
+  normalizeToolFilter, withToolFilterRow,
+} from './rows.js'
 import { describeConfigFields, summarizeToolParameters } from './descriptors.js'
 
 const STORE_VERSION = 1
@@ -178,15 +181,57 @@ export class PresetConsole {
   }
 
   async registerOne(spec) {
+    const plugins = withToolFilterRow(spec.plugins, spec.toolFilter, spec.id)
+    if (isCuaDisabled(spec.toolFilter)) {
+      setExcludedSkills(plugins, [...getExcludedSkills(plugins), CUA_SKILL_NAME])
+    }
     const definition = {
       id: spec.id,
       name: spec.name,
       ...(spec.description.length > 0 ? { description: spec.description } : {}),
       order: spec.order,
-      plugins: withToolFilterRow(spec.plugins, spec.toolFilter, spec.id),
+      plugins,
     }
     const dispose = await this.ctx.agentPresets.register(definition)
     this.registered.set(spec.id, { dispose, key: stableStringify(spec) })
+  }
+
+  /**
+   * Whether the Agent's current preset hides one model-visible tool.
+   * Computer Use tools are registered on the Agent's own scope, so the regular
+   * inherited-tool restriction cannot hide them; the host CUA provider asks
+   * this policy before registering them.
+   * @param {any} agent Live Agent.
+   * @param {string} name Model tool name.
+   * @returns {boolean} True when the current preset's filter denies the tool.
+   */
+  deniesAgentTool(agent, name) {
+    if (typeof name !== 'string' || name.length === 0) return false
+    try {
+      const presetId = this.ctx.agentPresets.composedPreset?.(agent?.ctx)
+      if (presetId === undefined) return false
+      const spec = this.specs.find(item => item.id === presetId)
+      if (spec === undefined) return false
+      return normalizeToolFilter(spec.toolFilter).deny.includes(name)
+    } catch (error) {
+      this.warn(`读取 Agent 工具策略失败：${messageOf(error)}`)
+      return false
+    }
+  }
+
+  /** One synthetic tool row for the runtime-registered CUA program tool. */
+  cuaRuntimeItem() {
+    const available = this.ctx.get('cuaInputPreference') !== undefined || this.ctx.get('cuaPrograms') !== undefined
+    if (!available) return undefined
+    return {
+      name: 'cua_run_code',
+      description: '由 computer-use 在 Agent 创建时按会话注册的运行时工具，可在此按预设屏蔽。',
+      source: 'host',
+      runtime: true,
+      parameterRows: [],
+      parameters: null,
+      parametersTruncated: false,
+    }
   }
 
   async dispose() {
@@ -396,6 +441,14 @@ export class PresetConsole {
         })
       }
       items.sort((left, right) => left.name.localeCompare(right.name))
+      if (requested.length > 0 && this.specs.some(spec => spec.id === requested)) {
+        const cua = this.cuaRuntimeItem()
+        if (cua !== undefined && !seen.has(cua.name)) {
+          seen.add(cua.name)
+          items.push(cua)
+          items.sort((left, right) => left.name.localeCompare(right.name))
+        }
+      }
       const note = items.length === 1 && items[0].name === 'run_code'
         ? '该预设使用 PTC 工具根，模型直接看到的是 run_code；程序内可调用的工具仍可用下方的手动名称屏蔽。'
         : ''
@@ -502,8 +555,9 @@ export class PresetConsole {
         runtimeTools = [
           {
             name: 'cua_run_code',
-            description: '由 computer-use 在 Agent 创建时按会话注册的运行时工具。',
+            description: '由 computer-use 在 Agent 创建时按会话注册的运行时工具，可在用户预设的「逐个工具」里按预设屏蔽。',
             source: '@deepseek-ai/dsh-cua',
+            runtime: true,
           },
         ]
       }

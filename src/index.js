@@ -167,4 +167,9 @@ export async function apply(ctx) {
   })
 
   await presetConsole.init()
+  ctx.provide('agentToolPolicy', {
+    denies(agent, name) {
+      return presetConsole.deniesAgentTool(agent, name)
+    },
+  })
 }
