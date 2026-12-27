@@ -160,6 +160,18 @@ export async function apply(ctx) {
           return {}
         }, logger),
       },
+      {
+        path: `${API_PREFIX}/apply-live`,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: handle(async (request) => {
+          const body = await readJson(request)
+          if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+            throw new PresetConsoleError(400, '请求体必须是对象')
+          }
+          return presetConsole.applyLive(body)
+        }, logger),
+      },
     ]
     for (const route of routes) {
       scope.effect(() => scope.connection.fetch.register(route), `preset-console: ${route.path}`)

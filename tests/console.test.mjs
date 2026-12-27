@@ -29,6 +29,8 @@ async function fixture(t) {
   ])
   const registered = []
   const disposeCalls = []
+  const liveAgents = []
+  const recomposed = []
   let scopeDisposed = 0
   const skills = {
     async list(options) {
@@ -109,6 +111,7 @@ async function fixture(t) {
       if (name === 'loader') return loader
       if (name === 'systemPrompt') return systemPrompt
       if (name === 'cuaInputPreference') return {}
+      if (name === 'agents') return { list: () => liveAgents }
       return undefined
     },
     agentPresets: {
@@ -156,10 +159,14 @@ async function fixture(t) {
           async [Symbol.asyncDispose]() { scopeDisposed++ },
         }
       },
+      async recompose(_ctx, id) {
+        recomposed.push(id)
+        return { id }
+      },
     },
   }
   return {
-    home, ctx, roster, registered, disposeCalls,
+    home, ctx, roster, registered, disposeCalls, liveAgents, recomposed,
     get scopeDisposed() { return scopeDisposed },
   }
 }
@@ -297,6 +304,33 @@ test('blocks writes when the store has invalid entries', async (t) => {
   const state = await presetConsole.state()
   assert.equal(state.fileErrors.length, 1)
   await assert.rejects(() => presetConsole.addOrUpdate(spec('mine'), true), error => error.status === 409)
+})
+
+test('applyLive refreshes only idle matched Agents and reports cold or skipped sessions', async (t) => {
+  const f = await fixture(t)
+  const presetConsole = new PresetConsole(f.ctx)
+  await presetConsole.init()
+  await presetConsole.addOrUpdate(spec('mine'), true)
+  const idle = { id: 'live-1', status: 'idle', ctx: { currentPreset: 'mine' }, session: { id: 'live-1' } }
+  const standard = { id: 'live-2', status: 'idle', ctx: { currentPreset: 'standard' }, session: { id: 'live-2' } }
+  f.liveAgents.push(idle, standard)
+
+  const result = await presetConsole.applyLive({ presetIds: ['mine'], sessionIds: ['live-1', 'live-2', 'cold-1'] })
+  assert.deepEqual(result.updated, [{ sessionId: 'live-1', presetId: 'mine' }])
+  assert.deepEqual(result.notLive, ['cold-1'])
+  assert.deepEqual(result.skipped, [{ sessionId: 'live-2', presetId: 'standard' }])
+  assert.deepEqual(f.recomposed, ['mine'])
+
+  idle.status = 'running'
+  await assert.rejects(
+    () => presetConsole.applyLive({ presetIds: ['mine'], sessionIds: ['live-1'] }),
+    error => error instanceof PresetConsoleError && error.status === 409,
+  )
+  assert.deepEqual(f.recomposed, ['mine'])
+  await assert.rejects(
+    () => presetConsole.applyLive({ presetIds: ['missing'] }),
+    error => error instanceof PresetConsoleError && error.status === 404,
+  )
 })
 
 test('dispose removes every registered preset once', async (t) => {

@@ -57,7 +57,7 @@
 ## 数据与行为
 
 - 用户预设存放在 `<DSH_HOME>/preset-console/presets.json`，设置页会显示当前文件路径，并附迁移说明；文件随 HOME 一起保存和迁移，不写入应用源码或 Git。建议将它与 HOME 一起备份。每条预设包含显示信息、`base`、`plugins` 和独立的 `toolFilter: { deny: [] }`。
-- 保存时，宿主会通过 `agentPresets.register()` 注册新版本。**新会话**会使用新版本；已经存在、尤其已经记录 `agentPreset` 的会话继续使用原组合。修改不会回写旧会话的系统提示或工具表。
+- 保存时，宿主会通过 `agentPresets.register()` 注册新版本。**新会话**会使用新版本；已经存在、尤其已经记录 `agentPreset` 的会话继续使用原组合。修改不会回写旧会话的系统提示或工具表。需要把当前定义同步到运行中且空闲的 Agent 时，可调用 `POST /api/preset-console/apply-live`；请求体可选传 `presetIds`（默认本插件管理的全部预设）和 `sessionIds`（默认所有匹配的运行中 Agent）。接口会通过宿主 `agentPresets.recompose()` 重新装配；有匹配 Agent 正在运行时返回 409 且不改动。下次模型请求会把变化的系统提示段落作为历史内系统更新追加；冷会话下次恢复时自动读取当前定义，并会出现在响应的 `notLive` 中。
 - 逐工具屏蔽在注册时变成一条保留行 `preset-console-tool-filter`（模块 `dsh-preset-console/tool-filter`），它不显示在目录里，也不会写进用户看到的 `plugins` JSON；插件行配置修改则直接改对应 `config`。
 - 工具明细接口读取的是**预设作用域**下的工具表，因此能反映插件行配置（例如 `dsh-tool-jobs` 的 `allowWait: false` 会让 `job_output` 的参数表少掉 `wait`/`timeout_ms`）。逐工具屏蔽作用在 Agent 作用域，所以工具仍会出现在预设作用域列表里，只是保存后对之后创建的 Agent 隐藏。
 - 创建时是**快照复制**，不是动态继承：改模板预设不会改变已创建的副本。要跟随模板变化，请新建一个副本。

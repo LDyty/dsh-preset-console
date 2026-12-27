@@ -65,6 +65,22 @@ function notFound(error, id) {
   return error
 }
 
+function normalizeIdList(value, label) {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new PresetConsoleError(422, `${label} 必须是非空字符串数组`)
+  }
+  if (value.length > 200) throw new PresetConsoleError(413, `${label} 最多 200 项`)
+  const ids = []
+  for (const entry of value) {
+    if (typeof entry !== 'string' || entry.trim().length === 0) {
+      throw new PresetConsoleError(422, `${label} 必须是非空字符串数组`)
+    }
+    ids.push(entry.trim())
+  }
+  return [...new Set(ids)]
+}
+
 /** Create one preset console bound to a Cordis context. */
 export class PresetConsole {
   /**
@@ -715,6 +731,78 @@ export class PresetConsole {
         throw new PresetConsoleError(409, '这是当前新会话默认预设。请先在「Agent 预设」页改用其他默认预设，再删除它')
       }
       await this.commitSpecs(this.specs.filter(spec => spec.id !== presetId))
+    })
+  }
+
+  /**
+   * Repoint idle live Agents at the current revision of their managed preset.
+   * The next model turn admits the changed prompt sections as in-history updates.
+   *
+   * @param {any} rawBody Optional `presetIds` and `sessionIds` filters.
+   * @returns {Promise<{ updated: { sessionId: string, presetId: string }[], notLive: string[], skipped: { sessionId: string, presetId?: string }[] }>} Applied sessions and skipped targets.
+   */
+  async applyLive(rawBody) {
+    await this.init()
+    return this.enqueue(async () => {
+      if (this.closed) throw new PresetConsoleError(503, '预设控制台已关闭')
+      if (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) {
+        throw new PresetConsoleError(400, '请求体必须是对象')
+      }
+      const presetIds = normalizeIdList(rawBody.presetIds, 'presetIds')
+      const sessionIds = normalizeIdList(rawBody.sessionIds, 'sessionIds')
+      const registry = this.ctx.agentPresets
+      if (typeof registry.recompose !== 'function') {
+        throw new PresetConsoleError(501, '宿主不支持重新装配运行中的 Agent')
+      }
+      const managed = new Set(this.specs.map(spec => spec.id))
+      const targetIds = presetIds ?? [...managed]
+      const targetSet = new Set()
+      for (const id of targetIds) {
+        if (!managed.has(id)) throw new PresetConsoleError(404, `找不到自定义预设「${id}」`)
+        if (!this.registered.has(id)) throw new PresetConsoleError(409, `预设「${id}」当前不可用`)
+        targetSet.add(id)
+      }
+      const agentsService = typeof this.ctx.get === 'function' ? this.ctx.get('agents') : undefined
+      if (typeof agentsService?.list !== 'function') {
+        throw new PresetConsoleError(503, '宿主 Agent 服务不可用')
+      }
+      const liveAgents = agentsService.list()
+      const liveById = new Map(liveAgents.map(agent => [agent.id, agent]))
+      const currentPreset = agent =>
+        registry.composedPreset?.(agent.ctx) ?? registry.presetForSession?.(agent.session)
+      const candidates = []
+      const notLive = []
+      const skipped = []
+      if (sessionIds !== undefined) {
+        for (const sessionId of sessionIds) {
+          const agent = liveById.get(sessionId)
+          if (agent === undefined) {
+            notLive.push(sessionId)
+            continue
+          }
+          const presetId = currentPreset(agent)
+          if (typeof presetId !== 'string' || !targetSet.has(presetId)) {
+            skipped.push(presetId === undefined ? { sessionId } : { sessionId, presetId })
+            continue
+          }
+          candidates.push({ agent, presetId })
+        }
+      } else {
+        for (const agent of liveAgents) {
+          const presetId = currentPreset(agent)
+          if (typeof presetId === 'string' && targetSet.has(presetId)) candidates.push({ agent, presetId })
+        }
+      }
+      const running = candidates.filter(({ agent }) => agent.status === 'running')
+      if (running.length > 0) {
+        throw new PresetConsoleError(409, `以下会话正在运行，不能强制刷新：${running.map(({ agent }) => agent.id).join('、')}`)
+      }
+      const updated = []
+      for (const { agent, presetId } of candidates) {
+        await registry.recompose(agent.ctx, presetId)
+        updated.push({ sessionId: agent.id, presetId })
+      }
+      return { updated, notLive, skipped }
     })
   }
 
