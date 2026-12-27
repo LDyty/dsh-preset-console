@@ -298,6 +298,7 @@ export class PresetConsole {
         }
       })
     return {
+      dataFile: this.file,
       platform: process.platform,
       hasProfileContext: this.ctx.get('profileContext') !== undefined,
       services: this.hostServices(),

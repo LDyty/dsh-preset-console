@@ -22,6 +22,7 @@
 - **技能屏蔽**：列出当前模板作用域内可调用的技能，可逐个允许/屏蔽，也可手动输入技能名。技能名写入所有 `tool-skill` 行的 `excludedSkills`。关闭 `cua_run_code` 时 `computer-use` 会随 CUA 工具一起自动隐藏，页面显示“随 CUA 关闭”。
 - **JSON 源码编辑**：显示并编辑完整的 `plugins` 行列表，支持保留 `{"__jsExpr": "..."}` 条件表达式；可做比可视化控件更深层的修改。逐工具屏蔽列表独立保存在预设的 `toolFilter` 中，不在这个 JSON 里；保存时自动生成筛选行。
 - **编辑与删除**：保存后自动出现在原「Agent 预设」页；已保存的自定义预设可再次打开修改。当前新会话默认预设不能删除，需要先在「Agent 预设」页切换默认。
+- **迁移说明**：设置页「我的预设」底部可展开「迁移说明」，显示当前 `presets.json` 的实际路径，以及把预设复制到另一个 HOME 的步骤。
 
 ## 安装
 
@@ -55,7 +56,7 @@
 
 ## 数据与行为
 
-- 用户预设存放在 `<DSH_HOME>/preset-console/presets.json`，随 HOME 一起保存和迁移；不写入应用源码或 Git。建议将它与 HOME 一起备份。每条预设包含显示信息、`base`、`plugins` 和独立的 `toolFilter: { deny: [] }`。
+- 用户预设存放在 `<DSH_HOME>/preset-console/presets.json`，设置页会显示当前文件路径，并附迁移说明；文件随 HOME 一起保存和迁移，不写入应用源码或 Git。建议将它与 HOME 一起备份。每条预设包含显示信息、`base`、`plugins` 和独立的 `toolFilter: { deny: [] }`。
 - 保存时，宿主会通过 `agentPresets.register()` 注册新版本。**新会话**会使用新版本；已经存在、尤其已经记录 `agentPreset` 的会话继续使用原组合。修改不会回写旧会话的系统提示或工具表。
 - 逐工具屏蔽在注册时变成一条保留行 `preset-console-tool-filter`（模块 `dsh-preset-console/tool-filter`），它不显示在目录里，也不会写进用户看到的 `plugins` JSON；插件行配置修改则直接改对应 `config`。
 - 工具明细接口读取的是**预设作用域**下的工具表，因此能反映插件行配置（例如 `dsh-tool-jobs` 的 `allowWait: false` 会让 `job_output` 的参数表少掉 `wait`/`timeout_ms`）。逐工具屏蔽作用在 Agent 作用域，所以工具仍会出现在预设作用域列表里，只是保存后对之后创建的 Agent 隐藏。
@@ -64,6 +65,22 @@
 - 技能清单读取当前预设作用域可见的技能，因此可能缺少仅在某工作目录出现的项目技能；可以手动输入技能名，或通过 JSON 源码管理 `excludedSkills`。
 - 「全量基础」是创建时生成的快照，不是动态继承；保存后与其他预设互不影响。它会根据当前 profile 是否提供 `modelMessageDecoration`（`dsh-context-forgetting`，旧名 `dsh-context-decay`）决定是否省略官方自动压缩组。
 - 宿主工具清单来自宿主工具注册表；部分工具（例如 `team_task_*`）可能只在特定模式出现，CUA 的 `cua_run_code` 是按 Agent 创建时注册的运行时工具，页面会单列。宿主/运行时工具列表和「逐个工具」都可以按预设屏蔽；屏蔽后，插件的宿主端通过 `agentToolPolicy` 服务告诉支持该接口的宿主 CUA 提供者跳过注册；不支持该接口的旧宿主仍会用执行前 guard 拒绝调用。
+
+## 迁移到另一个 HOME
+
+设置页「我的预设」底部有可展开的「迁移说明」，会显示当前数据文件的实际路径和简版步骤。完整流程：
+
+1. 在目标 HOME 的 profile 中安装 `dsh-preset-console`，并安装预设用到的其他插件；profile 的 `bundles`/`dependencies` 可参考源 HOME。
+2. 关闭目标 HOME 对应的 DSH 实例。把 `<源 HOME>/preset-console/presets.json` 复制到 `<目标 HOME>/preset-console/presets.json`；目标目录不存在时新建。
+3. 目标 HOME 已经有预设时，先备份原文件，再合并两个文件的 `presets` 数组；同一个 ID 只能保留一条，重复 ID 会被加载器跳过并使数据文件进入错误状态。ID 只能使用小写字母、数字、点、下划线和连字符。
+4. 重新启动目标 DSH，打开「设置 → 手动创建预设」；导入的预设会出现在「我的预设」。到「Agent 预设」页选择它或设为默认。改动对新会话生效，已开始的会话保持原样。
+
+说明：
+
+- 预设文件只保存预设数据（`name`、`description`、`order`、`base`、`plugins`、`toolFilter`），不包含 API Key、插件源码或角色技能文件。目标 HOME 缺少预设引用的插件时，相关插件行不会生效，预设可能显示加载失败。
+- `base` 只是创建来源的记录，实际组成由 `plugins` 与 `toolFilter` 决定。
+- 整套复制 HOME 时，`preset-console/presets.json` 会一起带过去；只需确认目标 profile 仍安装本插件。
+- 只迁移预设时，复制这一个文件即可，不需要复制 `node_modules` 或整个 HOME。
 
 ## 安全注意
 

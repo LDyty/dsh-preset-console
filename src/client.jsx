@@ -1625,6 +1625,19 @@ function PresetConsoleSection() {
                 </div>
               )}
             <p className="ps-note">基础预设的启用/停用与默认选择仍在「Agent 预设」页；这里只管理由本插件创建的自定义预设。</p>
+            <details className="ps-migration">
+              <summary>迁移说明：把预设带到另一个 HOME</summary>
+              <div className="ps-migration-body">
+                <p className="ps-hint">当前数据文件：<code>{state?.dataFile ?? '<DSH_HOME>/preset-console/presets.json'}</code></p>
+                <ol className="ps-migration-steps">
+                  <li>在目标 HOME 的 profile 中安装本插件，以及预设用到的其他插件。</li>
+                  <li>关闭目标 HOME 的 DSH，把上面的文件复制到 <code>{'<目标 HOME>/preset-console/presets.json'}</code>；目标目录不存在时新建。</li>
+                  <li>目标 HOME 已有预设时，先备份原文件，再合并两个文件的 <code>presets</code> 数组；重复 ID 会让数据文件报错，同一个 ID 只保留一条。</li>
+                  <li>启动目标 DSH，在「Agent 预设」页选择或设为默认。新会话生效，已开始的会话保持不变。</li>
+                </ol>
+                <p className="ps-hint">预设文件不含 API Key 和插件源码。</p>
+              </div>
+            </details>
           </>
         )
         : null}

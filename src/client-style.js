@@ -17,6 +17,16 @@ export const STYLE = `
 .ps-intro { margin: 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-tertiary); }
 .ps-note { margin: 0; font-size: 12px; line-height: 19px; color: var(--dsw-alias-label-tertiary); }
 .ps-note code { font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11px; }
+.ps-migration {
+  padding: 12px 14px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+.ps-migration summary { cursor: pointer; font-size: 13px; font-weight: 500; line-height: 20px; color: var(--dsw-alias-label-secondary); }
+.ps-migration-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.ps-migration-steps { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: 20px; font-size: 12px; line-height: 19px; color: var(--dsw-alias-label-secondary); }
+.ps-migration code { font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11px; overflow-wrap: anywhere; }
 
 .ps-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .ps-toolbar-left { display: flex; align-items: center; gap: 8px; min-width: 0; }

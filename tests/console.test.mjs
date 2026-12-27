@@ -226,6 +226,7 @@ test('creates, persists, lists, edits, and deletes custom presets', async (t) =>
   const file = await readFile(join(f.home, 'preset-console', 'presets.json'), 'utf8')
   assert.match(file, /"id": "mine"/)
   let state = await presetConsole.state()
+  assert.equal(state.dataFile, join(f.home, 'preset-console', 'presets.json'))
   assert.equal(state.presets.length, 1)
   assert.equal(state.presets[0].id, 'mine')
   assert.equal(state.roster.find(row => row.id === 'mine').name, 'My mode')
